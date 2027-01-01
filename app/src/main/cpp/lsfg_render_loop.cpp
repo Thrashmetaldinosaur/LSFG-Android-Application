@@ -16,6 +16,7 @@
 #include "lsfg_3_1.hpp"
 #include "lsfg_3_1p.hpp"
 
+#include <sched.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #include <volk.h>
@@ -33,6 +34,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <thread>
@@ -1937,10 +1939,40 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
 // still (menu, dialogue), not that the game renders this slowly.
 constexpr int64_t kIdleGapNs = 100'000'000;
 
+// Keeps this thread off the slowest cores. Its work is short and comes in bursts, so
+// it looks light to Android, which then often puts it on a small core. There handing
+// the work to the GPU takes five times as long, and the frame is a refresh later.
+void avoidSlowCores() {
+    static const cpu_set_t fast = [] {
+        std::array<long, CPU_SETSIZE> speeds{};
+        const int count = std::min<int>(CPU_SETSIZE, static_cast<int>(sysconf(_SC_NPROCESSORS_CONF)));
+        long slowest = 0;
+        for (int i = 0; i < count; ++i) {
+            const std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(i) +
+                                     "/cpufreq/cpuinfo_max_freq";
+            if (FILE *f = std::fopen(path.c_str(), "re")) {
+                if (std::fscanf(f, "%ld", &speeds[i]) != 1) speeds[i] = 0;
+                std::fclose(f);
+            }
+            if (speeds[i] > 0 && (slowest == 0 || speeds[i] < slowest)) slowest = speeds[i];
+        }
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        for (int i = 0; i < count; ++i) {
+            if (speeds[i] > slowest) CPU_SET(i, &set);
+        }
+        LOGI("fast cores: %d of %d", CPU_COUNT(&set), count);
+        return set;
+    }();
+    // Failure is harmless, for example when Android keeps the app on the small cores.
+    if (CPU_COUNT(&fast) > 0) sched_setaffinity(0, sizeof(fast), &fast);
+}
+
 void workerThread() {
     // Same priority as Android's own display threads: a late wake-up here is a
     // visibly late frame. Failure is harmless, the thread keeps its default.
     setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -8);
+    avoidSlowCores();
 
     int64_t prevCaptureTimestampNs = 0;
     bool havePrevCaptureTimestamp = false;
@@ -2518,6 +2550,7 @@ void workerThread() {
                 const double avgLatencyMs  = prof.blitCount > 0 ? (prof.captureToDisplayNs / static_cast<double>(prof.blitCount)) / 1'000'000.0 : 0.0;
                 const uint64_t hits = g.cacheHits.exchange(0, std::memory_order_relaxed);
                 const uint64_t misses = g.cacheMisses.exchange(0, std::memory_order_relaxed);
+                avoidSlowCores();  // Android may undo it when it moves the app
                 LOGW("frame profile (avg over %u): copy=%.2fms present=%.2fms waitIdle=%.2fms blitWork=%.2fms wallEnd=%.2fms queue=%.2fms latency=%.2fms cache_hits=%llu cache_misses=%llu (mult=%d) dropped=%u target=%.1fms shown=%u holes=%u",
                      prof.samples,
                      (prof.copyNs / n)     / 1'000'000.0,
