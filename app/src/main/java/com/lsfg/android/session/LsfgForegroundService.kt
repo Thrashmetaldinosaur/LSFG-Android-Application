@@ -285,7 +285,11 @@ class LsfgForegroundService : Service() {
             null
         }
 
-        val ov = OverlayManager(this, directToDisplay = isPrivilegedCapture)
+        val ov = OverlayManager(
+            this,
+            directToDisplay = isPrivilegedCapture,
+            trustedByRoot = captureSource == CaptureSource.ROOT,
+        )
         overlay = ov
         targetPkgPending = targetPkg
         sessionTarget = targetPkg
@@ -310,6 +314,7 @@ class LsfgForegroundService : Service() {
         shizukuCapture = shizukuCap
         val rootCap = if (captureSource == CaptureSource.ROOT) {
             RootCaptureEngine(this).also { engine ->
+                engine.overlayWindow = ov::windowSurface
                 engine.setErrorListener { msg ->
                     LsfgLog.w(TAG, msg)
                     ov.updateStatus(msg)
@@ -349,6 +354,7 @@ class LsfgForegroundService : Service() {
             // identical Surface a second time stops frame delivery on PowerVR drivers
             // (the overlay freezes on the first frame). Coalesce duplicate ready
             // events when nothing actually changed.
+            rootCap?.trustOverlay()
             val sameAsLast = surface === lastSurface && w == lastSurfaceW && h == lastSurfaceH
             LsfgLog.i(TAG, "onSurfaceReady ${w}x${h} initial=$initialCaptureStarted sameAsLast=$sameAsLast")
             if (sameAsLast && initialCaptureStarted) {

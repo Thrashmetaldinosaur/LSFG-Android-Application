@@ -42,9 +42,21 @@ class VsyncCaptureLoop(
                 fail("Screen capture unavailable: ${e.message ?: e.javaClass.simpleName}", e)
                 return@post
             }
-            choreographer = Choreographer.getInstance()
+            choreographer = displayChoreographer()
             choreographer.postFrameCallback(onRefresh)
         }
+    }
+
+    /**
+     * Ticks when the system puts the next screen picture together, a few ms before it
+     * wakes apps. The new game frame is known by then, and an earlier capture leaves
+     * more time to finish before the next refresh. Hidden from apps, not from root.
+     */
+    private fun displayChoreographer(): Choreographer = runCatching {
+        Choreographer::class.java.getMethod("getSfInstance").invoke(null) as Choreographer
+    }.getOrElse {
+        Log.i(tag, "no display choreographer: $it")
+        Choreographer.getInstance()
     }
 
     fun stop() {

@@ -814,8 +814,14 @@ void updateDirectTimings() {
         }
         g.lastShownNs = t.shownNs;
         if (t.contentNs <= 0 || t.readyNs <= 0) return;
-        constexpr int64_t kSafetyNs = 1'000'000;
-        const int64_t spare = t.latchNs - t.readyNs - kSafetyNs;
+        // Most systems take a frame whose GPU work is still running, and the screen
+        // waits for it. Then the real deadline is later than the moment it was taken.
+        // Seen once, this is true for as long as the app runs.
+        static bool takesUnfinished = false;
+        const int64_t overdue = t.readyNs - t.latchNs;
+        if (overdue > 200'000 && t.shownNs - t.latchNs < period * 7 / 4) takesUnfinished = true;
+        const int64_t graceNs = takesUnfinished ? std::min<int64_t>(4'000'000, period / 2) : -1'000'000;
+        const int64_t spare = graceNs - overdue;
         g.scheduler.onEarliest(t.contentNs, t.shownNs - (spare > 0 ? spare / period * period : 0));
     });
 }

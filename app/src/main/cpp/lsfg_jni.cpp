@@ -17,6 +17,7 @@
 #include <jni.h>
 
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -291,6 +292,41 @@ Java_com_lsfg_android_session_NativeBridge_reportShizukuTiming(
         static_cast<int64_t>(timestampNs),
         static_cast<int64_t>(frameTimeNs),
         static_cast<int64_t>(pacingJitterNs));
+}
+
+// Looks it up on a thread of its own: hidden members are refused to callers with app
+// code on their stack.
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_lsfg_android_session_NativeBridge_windowSurface(
+        JNIEnv *env, jobject /*thiz*/, jobject view) {
+    JavaVM *vm = nullptr;
+    if (view == nullptr || env->GetJavaVM(&vm) != JNI_OK) return nullptr;
+    const jobject shared = env->NewGlobalRef(view);
+    jobject found = nullptr;
+    std::thread([vm, shared, &found] {
+        JNIEnv *e = nullptr;
+        if (vm->AttachCurrentThread(&e, nullptr) != JNI_OK) return;
+        auto ok = [e](auto value) {
+            if (e->ExceptionCheck()) { e->ExceptionClear(); return decltype(value){}; }
+            return value;
+        };
+        const jclass viewClass = ok(e->FindClass("android/view/View"));
+        const jclass rootClass = ok(e->FindClass("android/view/ViewRootImpl"));
+        const jmethodID getRoot = viewClass == nullptr ? nullptr : ok(e->GetMethodID(
+            viewClass, "getViewRootImpl", "()Landroid/view/ViewRootImpl;"));
+        const jobject root = getRoot == nullptr ? nullptr : ok(e->CallObjectMethod(shared, getRoot));
+        const jmethodID getSurface = root == nullptr || rootClass == nullptr ? nullptr
+            : ok(e->GetMethodID(rootClass, "getSurfaceControl", "()Landroid/view/SurfaceControl;"));
+        const jobject surface = getSurface == nullptr ? nullptr
+            : ok(e->CallObjectMethod(root, getSurface));
+        if (surface != nullptr) found = e->NewGlobalRef(surface);
+        vm->DetachCurrentThread();
+    }).join();
+    env->DeleteGlobalRef(shared);
+    if (found == nullptr) return nullptr;
+    const jobject result = env->NewLocalRef(found);
+    env->DeleteGlobalRef(found);
+    return result;
 }
 
 extern "C" JNIEXPORT void JNICALL

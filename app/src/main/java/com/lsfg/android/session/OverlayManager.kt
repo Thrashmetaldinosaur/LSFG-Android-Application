@@ -57,6 +57,8 @@ class OverlayManager(
     private val ctx: Context,
     /** See [createSurfaceView]. */
     private val directToDisplay: Boolean = false,
+    /** The root service makes touches pass through (see [TrustedOverlay]). */
+    private val trustedByRoot: Boolean = false,
 ) {
 
     private var root: FrameLayout? = null
@@ -92,6 +94,11 @@ class OverlayManager(
         surfaceLostListener = cb
     }
 
+    /** The surface of this overlay's window, once it is on screen. */
+    fun windowSurface(): SurfaceControl? = root?.let { view ->
+        runCatching { NativeBridge.windowSurface(view) }.getOrNull()?.takeIf { it.isValid }
+    }
+
     fun show() {
         if (root != null) return
 
@@ -116,7 +123,7 @@ class OverlayManager(
         //    those devices.
         val prefs = LsfgPreferences(ctx).load()
         val a11y = LsfgAccessibilityService.instance
-        val useTrusted = prefs.trustedOverlay && a11y != null
+        val useTrusted = prefs.trustedOverlay && a11y != null && !trustedByRoot
         val hostCtx: Context = if (useTrusted) a11y!! else ctx
         val wm = hostCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         hostWindowManager = wm

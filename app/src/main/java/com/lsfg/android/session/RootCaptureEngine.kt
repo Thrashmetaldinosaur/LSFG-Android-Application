@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.view.SurfaceControl
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
@@ -64,6 +65,19 @@ class RootCaptureEngine(private val ctx: Context) {
         }
     }
 
+    /** Gives the window that lies over the game. Touches pass through it while capturing. */
+    var overlayWindow: (() -> SurfaceControl?)? = null
+
+    /** Call again when the overlay's surface is new. */
+    fun trustOverlay() {
+        val svc = service ?: return // done once connected
+        runCatching {
+            val window = overlayWindow?.invoke()
+            if (window != null) svc.trustOverlay(window)
+            else LsfgLog.w(TAG, "No overlay surface, touches may be dropped")
+        }.onFailure { LsfgLog.w(TAG, "trustOverlay failed", it) }
+    }
+
     fun setErrorListener(listener: ErrorListener?) { errorListener = listener }
     fun setFpsListener(listener: CaptureEngine.FpsListener?) { fpsListener = listener }
     fun setFrameGraphListener(listener: CaptureEngine.FrameGraphListener?) { graphListener = listener }
@@ -96,6 +110,7 @@ class RootCaptureEngine(private val ctx: Context) {
         }
         runCatching {
             svc.startCapture(targetUid, width, height, maxFps, frameCallback)
+            trustOverlay()
             limitGame(targetUid.takeIf { LsfgPreferences(ctx).load().limitGameTo60 })
             LsfgLog.i(TAG, "Root ${if (metricsOnly) "metrics" else "capture"} started pkg=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {

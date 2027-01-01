@@ -1,5 +1,6 @@
 package com.lsfg.android.session
 
+import android.view.SurfaceControl
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
 
@@ -24,6 +25,8 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
         loop?.stop()
         loop = null
     }
+
+    override fun trustOverlay(window: SurfaceControl?) = TrustedOverlay.apply(window)
 
     override fun describeBackend(): String {
         return "uid=${android.os.Process.myUid()} sdk=${android.os.Build.VERSION.SDK_INT}"

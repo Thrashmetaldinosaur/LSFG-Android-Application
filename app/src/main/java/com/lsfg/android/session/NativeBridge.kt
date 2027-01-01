@@ -229,6 +229,12 @@ object NativeBridge {
         pacingJitterNs: Long,
     )
 
+    /**
+     * The surface of the window that [view] is in, or null. Android hides it from
+     * apps' Java code. Used to ask the root service to trust that window.
+     */
+    external fun windowSurface(view: android.view.View): android.view.SurfaceControl?
+
     /** Tears down the Vulkan context. Safe to call multiple times. */
     external fun destroyContext()
 }
