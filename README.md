@@ -1,4 +1,8 @@
-# LSFG-Android-Application
+# LSFG Android Thrash Build
+
+An unofficial community build of
+[LSFG-Android](https://github.com/FrankBarretta/LSFG-Android) by FrankBarretta.
+Downloads are on the [releases page](https://github.com/Thrashmetaldinosaur/LSFG-Android-Application/releases).
 
 The Android app that drives the patched [`lsfg-vk-android`](../lsfg-vk-android/)
 framegen library. It picks up a user-supplied `Lossless.dll`, extracts the
