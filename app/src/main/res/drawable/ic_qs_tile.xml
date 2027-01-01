@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Two overlapping frames -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3,3h12v12h-12z M5,5v8h8v-8z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M17,9h4v12h-12v-4h2v2h8v-8h-2z" />
+</vector>

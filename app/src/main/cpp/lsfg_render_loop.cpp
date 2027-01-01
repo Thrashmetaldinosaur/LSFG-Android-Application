@@ -1,4 +1,5 @@
 #include "lsfg_render_loop.hpp"
+#include "frame_hash.hpp"
 #include "android_vk_session.hpp"
 #include "android_vk_probe.hpp"
 #include "ahb_image_bridge.hpp"
@@ -11,6 +12,8 @@
 #include "lsfg_3_1.hpp"
 #include "lsfg_3_1p.hpp"
 
+#include <sys/resource.h>
+#include <unistd.h>
 #include <volk.h>
 
 #include <android/log.h>
@@ -226,7 +229,7 @@ struct State {
     // previous capture. MediaProjection delivers at the display refresh rate
     // (often 120 Hz) regardless of the target app's render rate — most of
     // those captures are pixel-identical duplicates. Detecting uniqueness via
-    // an 8×8 luma hash gives the target app's TRUE render rate.
+    // a content hash gives the target app's TRUE render rate.
     std::atomic<uint64_t> uniqueCaptures{0};
     // Protected by captureHashMu. The worker/capture side updates `lastCaptureHash`;
     // the mutex is cheap because only pushFrame (called from one thread —
@@ -372,19 +375,18 @@ void noteGpuShaderPassPending() {
          g.gpuUpscaleFactor, g.gpuSharpness, g.gpuStrength);
 }
 
-// Compute a cheap FNV-1a hash of an 8×8 luma grid sampled from the AHB.
-// Two identical game frames produce the same hash; two differently-rendered
-// frames produce different hashes with overwhelming probability. Quantizing
-// each luma by >>2 (dropping 2 LSBs) suppresses encoder dither noise that
-// would otherwise mark semantically-identical frames as "different".
+// Hash a dense grid of pixels sampled from the AHB, to tell a new game frame
+// from a repeated capture of the previous one.
 //
-// Cost: ~50-100 μs total — 1× AHardwareBuffer_lock (the AHB was allocated
-// with CPU_READ_OFTEN so the lock is cheap), 64× 4-byte reads, unlock.
-// Called once per pushFrame from the ImageReader listener thread.
+// pushFrame() DROPS frames whose hash equals the previous one, so the grid has
+// to be fine enough to notice small changes (a menu cursor, one more letter of
+// text). Rows and columns are sampled every max(4, shortSide / 240) pixels:
+// one sample per pixel of a 240-line game scaled to fill the screen, and finer
+// than that on larger games. Exact RGB is hashed: captures of an unchanged
+// layer are bit-identical, so no quantization is needed.
 //
-// Returns 0 on any failure (the caller treats 0 as "unknown" and doesn't
-// update uniqueCaptures, which is fine — worst case the metric stalls for
-// one frame).
+// Returns 0 on any failure (the caller treats 0 as "unknown" and processes the
+// frame without updating uniqueCaptures).
 uint32_t captureContentHash(AHardwareBuffer *ahb) {
     if (ahb == nullptr) return 0;
     AHardwareBuffer_Desc desc{};
@@ -402,24 +404,9 @@ uint32_t captureContentHash(AHardwareBuffer *ahb) {
     }
     const uint32_t stride = desc.stride * 4u;  // 4 bytes per RGBA8 pixel
     const auto *bytes = static_cast<const uint8_t *>(ptr);
-    constexpr uint32_t kGrid = 8;  // 8×8 = 64 samples
-    uint32_t hash = 0x811c9dc5u;   // FNV-1a offset basis
-    for (uint32_t gy = 0; gy < kGrid; ++gy) {
-        const uint32_t y = std::min<uint32_t>((gy * desc.height) / kGrid,
-                                              desc.height > 0 ? desc.height - 1 : 0);
-        for (uint32_t gx = 0; gx < kGrid; ++gx) {
-            const uint32_t x = std::min<uint32_t>((gx * desc.width) / kGrid,
-                                                  desc.width > 0 ? desc.width - 1 : 0);
-            const uint8_t *p = bytes + y * stride + x * 4u;
-            // Rec.709 luma, quantized by >>2 to drop the 2 noisiest bits.
-            const uint32_t luma = ((77u * p[0] + 150u * p[1] + 29u * p[2]) >> 10);
-            hash = (hash ^ luma) * 0x01000193u;  // FNV-1a prime
-        }
-    }
+    const uint32_t hash = frame_hash::hashRgba8(bytes, desc.width, desc.height, stride);
     AHardwareBuffer_unlock(ahb, nullptr);
-    // Avoid returning 0 because that's our "unknown" sentinel: two frames
-    // that genuinely hash to 0 would otherwise be miscounted as dupes.
-    return hash == 0u ? 1u : hash;
+    return hash;
 }
 
 bool shouldSuppressGeneratedFrames(const AhbImage &prev, const AhbImage &cur) {
@@ -1750,7 +1737,15 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
     recordOverlayPost();
 }
 
+// A gap this long between two different captures means the picture was standing
+// still (menu, dialogue), not that the game renders this slowly.
+constexpr int64_t kIdleGapNs = 100'000'000;
+
 void workerThread() {
+    // Same priority as Android's own display threads: a late wake-up here is a
+    // visibly late frame. Failure is harmless, the thread keeps its default.
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -8);
+
     int64_t prevCaptureTimestampNs = 0;
     bool havePrevCaptureTimestamp = false;
 
@@ -2016,7 +2011,13 @@ void workerThread() {
             const bool haveCaptureDelta =
                 havePrevCaptureTimestamp &&
                 pendingFrame.captureTimestampNs > prevCaptureTimestampNs;
-            if (haveShizukuCadence || haveCaptureDelta) {
+            // First change after a still picture: show it at once. Pacing it would
+            // delay it by half of the (meaningless) gap since the previous change,
+            // and feeding that gap to the EMA would slow down later frames too.
+            const bool firstAfterIdle = haveCaptureDelta &&
+                pendingFrame.captureTimestampNs - prevCaptureTimestampNs > kIdleGapNs;
+            if (firstAfterIdle) suppressGeneratedFrames = true;
+            if (!firstAfterIdle && (haveShizukuCadence || haveCaptureDelta)) {
                 // Hard floor (125 Hz) and absolute ceiling (1 Hz). The ceiling
                 // prevents the worker from sleeping for many seconds if the
                 // source genuinely runs slower than 1 fps — at that point pacing
@@ -2117,6 +2118,9 @@ void workerThread() {
             havePrevCaptureTimestamp = pendingFrame.captureTimestampNs > 0;
 
             if (suppressGeneratedFrames) {
+                // Also taken for the first change after a still picture (see
+                // firstAfterIdle above), which has nothing to interpolate.
+                //
                 // Very large inter-frame changes make LSFG's occlusion/flow mask
                 // unreliable, most visibly on third-person characters during
                 // quick camera pans. Advance framegen to keep its internal frame
@@ -2492,7 +2496,7 @@ void pushFrame(AHardwareBuffer *ahb, int64_t timestampNs) {
     // Unique-capture detection for the HUD's "real fps" = target app's actual
     // render rate. MediaProjection delivers at the display refresh rate, which
     // is usually higher than the game's render rate, so consecutive captures
-    // often share content. The hash check is ~50-100 μs and runs on the
+    // often share content. The hash check is cheap and runs on the
     // capture thread — doesn't block the worker.
     const uint32_t hash = captureContentHash(ahb);
     if (hash != 0u) {

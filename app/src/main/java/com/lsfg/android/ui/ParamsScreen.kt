@@ -183,6 +183,17 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
                     refreshConfigState(prefs)
                 },
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ToggleRow(
+                icon = Icons.Filled.Memory,
+                title = stringResource(R.string.param_full_res),
+                description = stringResource(R.string.param_full_res_desc),
+                checked = state.fullResCapture,
+                onCheckedChange = {
+                    prefs.setFullResCapture(it)
+                    refreshConfigState(prefs)
+                },
+            )
             if (fp16Available) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(

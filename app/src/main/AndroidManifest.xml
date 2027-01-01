@@ -92,6 +92,17 @@
             tools:ignore="Instantiatable" />
 
         <service
+            android:name=".session.LsfgTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_tile"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".session.LsfgAccessibilityService"
             android:exported="true"
             android:label="@string/accessibility_service_label"

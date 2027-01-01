@@ -90,6 +90,8 @@
     <string name="param_performance_mode_desc">Use the faster, lower-quality shader variant. Recommended on mid-range GPUs.</string>
     <string name="param_hdr">HDR mode</string>
     <string name="param_hdr_desc">Enable only if your device and game output HDR.</string>
+    <string name="param_full_res">Full-resolution capture</string>
+    <string name="param_full_res_desc">Sharper on screens with more than 1080 lines, but much slower. When off, the game is captured at 1080 lines and scaled up. Applies to the next session.</string>
     <string name="param_anti_artifacts">Anti-artifacts Mode</string>
     <string name="param_anti_artifacts_desc">Suppress generated frames during very fast camera movement to reduce missing character parts and warping. Off by default.</string>
     <string name="param_framegen_fp16">FP16 frame-gen shaders</string>
@@ -168,6 +170,7 @@
     <string name="app_picker_title">Select the target app</string>
     <string name="app_picker_hint">Pick the game or app you want to apply frame generation to. It will be launched when you start the session.</string>
 
+    <string name="tile_label">LSFG</string>
     <string name="nav_automatic_overlay">Automatic Overlay</string>
     <string name="automatic_overlay_title">Automatic Overlay</string>
     <string name="automatic_overlay_hint">Pick the apps that should automatically show the LSFG launcher when opened from the home screen. A small floating icon appears on top of the game; tap it to start the frame-generation overlay.</string>
@@ -179,7 +182,7 @@
     <string name="auto_overlay_sheet_activate">Activate frame-generation overlay</string>
     <string name="auto_overlay_sheet_disable">Disable Automatic Overlay for this app</string>
     <string name="auto_overlay_sheet_close">Close</string>
-    <string name="auto_overlay_sheet_intro">Tap to start the LSFG capture session for this app. Android will ask you to confirm screen recording.</string>
+    <string name="auto_overlay_sheet_intro">Tap to start the LSFG capture session for this app. In screen-recording mode, Android will ask you to confirm.</string>
 
     <string name="start_button">Start LSFG session</string>
     <string name="stop_button">Stop session</string>

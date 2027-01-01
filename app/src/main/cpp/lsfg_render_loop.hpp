@@ -114,7 +114,7 @@ uint64_t getPostedFrameCount();
 // MediaProjection delivers at the display refresh rate, which is usually
 // higher than the target app's render rate — duplicates are common. This
 // counter is the target app's TRUE render rate (what the HUD should show
-// as "real fps"). Computed via a cheap 8×8 luma hash in pushFrame.
+// as "real fps"). Computed via a cheap content hash in pushFrame.
 uint64_t getUniqueCaptureCount();
 
 // Copies up to `cap` nanosecond-intervals between consecutive overlay posts

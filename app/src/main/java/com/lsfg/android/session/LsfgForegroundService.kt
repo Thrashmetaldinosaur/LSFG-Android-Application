@@ -51,6 +51,7 @@ class LsfgForegroundService : Service() {
     private var overlay: OverlayManager? = null
     private var drawer: SettingsDrawerOverlay? = null
     private var targetPkgPending: String? = null
+    private var targetAlreadyRunning = false
     private var initialCaptureStarted: Boolean = false
     private var lsfgContextActive: Boolean = false
     private var lastSurface: Surface? = null
@@ -212,6 +213,7 @@ class LsfgForegroundService : Service() {
         // The session is gone — the launcher dot may want to re-appear if the
         // target app is still in the foreground.
         AutoOverlayController.onSessionStopped(applicationContext)
+        LsfgTileService.refresh(this)
     }
 
     private fun handleStart(intent: Intent) {
@@ -284,11 +286,13 @@ class LsfgForegroundService : Service() {
         val ov = OverlayManager(this)
         overlay = ov
         targetPkgPending = targetPkg
+        targetAlreadyRunning = intent.getBooleanExtra(EXTRA_TARGET_RUNNING, false)
         initialCaptureStarted = false
 
         // Tell the Automatic Overlay controller that the full session has started:
         // it hides the floating dot until we tear down again.
         AutoOverlayController.onSessionStarted(targetPkg)
+        LsfgTileService.refresh(this)
 
         val cap = if (proj != null) CaptureEngine(this, proj) else null
         capture = cap
@@ -358,6 +362,8 @@ class LsfgForegroundService : Service() {
 
             if (!initialCaptureStarted) {
                 initialCaptureStarted = true
+                val cfg = LsfgPreferences(this).load()
+                val (rw, rh) = renderSize(w, h, cfg)
                 // CRITICAL ORDER (Android 14+ MediaTek/PowerVR):
                 // getMediaProjection() opens a short window (~200 ms on some OEMs)
                 // during which we MUST call createVirtualDisplay, or the system
@@ -372,11 +378,10 @@ class LsfgForegroundService : Service() {
                 if (cap != null) {
                     LsfgLog.i(TAG, "Starting ImageReader capture first to consume MediaProjection token")
                     cap.setLsfgNativeInputEnabled(false)
-                    cap.setLsfgMode(w, h)
+                    cap.setLsfgMode(rw, rh)
                 }
                 ov.updateStatus("LSFG: starting ${w}×${h}…")
 
-                val cfg = LsfgPreferences(this).load()
                 val cacheDir = File(filesDir, "spirv").absolutePath
                 val pacing = PacingDefaults.forPreset(
                     cfg.pacingPreset,
@@ -385,8 +390,8 @@ class LsfgForegroundService : Service() {
                 val rc = runCatching {
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
-                        width = w,
-                        height = h,
+                        width = rw,
+                        height = rh,
                         multiplier = cfg.multiplier,
                         flowScale = cfg.flowScale,
                         performance = cfg.performanceMode,
@@ -427,13 +432,13 @@ class LsfgForegroundService : Service() {
                         // Framegen active: the ImageReader path is already running;
                         // now allow frames into the native render loop.
                         lsfgContextActive = true
-                        activeRenderW = w
-                        activeRenderH = h
+                        activeRenderW = rw
+                        activeRenderH = rh
                         cap?.setLsfgNativeInputEnabled(true)
                         if (isPrivilegedCapture) {
-                            pendingPrivilegedVideoStart = ShizukuVideoStart(w, h, cfg)
+                            pendingPrivilegedVideoStart = ShizukuVideoStart(rw, rh, cfg)
                         }
-                        ov.updateStatus("LSFG: frame-gen active ${w}×${h} ×${cfg.multiplier}")
+                        ov.updateStatus("LSFG: frame-gen active ${rw}×${rh} ×${cfg.multiplier}")
                         // If the user launched this session via the Benchmark
                         // screen, hand control to BenchmarkController now that
                         // framegen has reached steady state. The controller runs
@@ -446,7 +451,7 @@ class LsfgForegroundService : Service() {
                         if (isPrivilegedCapture) {
                             activeRenderW = 0
                             activeRenderH = 0
-                            pendingPrivilegedVideoStart = ShizukuVideoStart(w, h, cfg)
+                            pendingPrivilegedVideoStart = ShizukuVideoStart(rw, rh, cfg)
                             val label = if (captureSource == CaptureSource.ROOT) "Root" else "Shizuku"
                             ov.updateStatus("LSFG: $label mirror ${w}×${h} (GPU lacks required Vulkan ext)")
                         } else if (cap != null) {
@@ -467,7 +472,7 @@ class LsfgForegroundService : Service() {
                         activeRenderW = 0
                         activeRenderH = 0
                         if (isPrivilegedCapture && rc > 0) {
-                            pendingPrivilegedVideoStart = ShizukuVideoStart(w, h, cfg)
+                            pendingPrivilegedVideoStart = ShizukuVideoStart(rw, rh, cfg)
                             val label = if (captureSource == CaptureSource.ROOT) "Root" else "Shizuku"
                             ov.updateStatus("LSFG: $label mirror active ${w}×${h} (init rc=$rc)")
                         } else if (cap != null) {
@@ -483,7 +488,8 @@ class LsfgForegroundService : Service() {
                 LsfgLog.i(TAG, "About to launch target: pkg=$pkg")
                 if (pkg != null) {
                     targetPkgPending = null
-                    launchTarget(pkg)
+                    // Started over a running game: launching it again could reset it.
+                    if (!targetAlreadyRunning) launchTarget(pkg)
                     pendingPrivilegedVideoStart?.let { start ->
                         pendingPrivilegedVideoStart = null
                         mainHandler.postDelayed({
@@ -517,7 +523,7 @@ class LsfgForegroundService : Service() {
                 // is our "running in mirror" sentinel — don't try to reinit the
                 // render loop, just keep the capture alive.
                 cap?.setSurface(surface, w, h)
-            } else if (w != activeRenderW || h != activeRenderH) {
+            } else if (renderSize(w, h, LsfgPreferences(this).load()) != (activeRenderW to activeRenderH)) {
                 LsfgLog.i(TAG, "Surface geometry changed ${activeRenderW}x${activeRenderH} -> ${w}x${h}; reinitializing LSFG context")
                 reinitLsfgContext(w, h)
             }
@@ -671,6 +677,7 @@ class LsfgForegroundService : Service() {
                 pendingReinitW = 0
                 pendingReinitH = 0
                 val cfg = LsfgPreferences(this).load()
+                val (renderW, renderH) = renderSize(targetW, targetH, cfg)
                 LsfgLog.i(TAG, "Re-init LSFG context pass=$pass ${targetW}x${targetH} multiplier=${cfg.multiplier} flowScale=${cfg.flowScale} perf=${cfg.performanceMode} hdr=${cfg.hdrMode}")
 
                 if (lsfgContextActive) {
@@ -697,8 +704,8 @@ class LsfgForegroundService : Service() {
                 val rc = runCatching {
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
-                        width = targetW,
-                        height = targetH,
+                        width = renderW,
+                        height = renderH,
                         multiplier = cfg.multiplier,
                         flowScale = cfg.flowScale,
                         performance = cfg.performanceMode,
@@ -745,13 +752,13 @@ class LsfgForegroundService : Service() {
                         LsfgLog.w(TAG, "reinit: no cached surface to re-attach")
                     }
                     if (rc == 0) {
-                        activeRenderW = targetW
-                        activeRenderH = targetH
-                        cap?.setLsfgMode(targetW, targetH)
+                        activeRenderW = renderW
+                        activeRenderH = renderH
+                        cap?.setLsfgMode(renderW, renderH)
                         cap?.setLsfgNativeInputEnabled(true)
                         val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
-                        startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
-                        startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
+                        startShizukuVideo(shizukuCapture, reinitTarget, renderW, renderH, cfg)
+                        startRootVideo(rootCapture, reinitTarget, renderW, renderH, cfg)
                         mainHandler.post {
                             ov.updateStatus("LSFG: ${lastSurfaceW}×${lastSurfaceH} ×${cfg.multiplier} flow=${"%.2f".format(cfg.flowScale)}")
                         }
@@ -761,8 +768,8 @@ class LsfgForegroundService : Service() {
                         activeRenderH = 0
                         if (surface != null) cap?.setSurface(surface, targetW, targetH)
                         val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
-                        startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
-                        startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
+                        startShizukuVideo(shizukuCapture, reinitTarget, renderW, renderH, cfg)
+                        startRootVideo(rootCapture, reinitTarget, renderW, renderH, cfg)
                         mainHandler.post {
                             if ((shizukuCapture != null || rootCapture != null) && cap != null) {
                                 ov.updateStatus("LSFG: privileged capture unavailable for mirror fallback (frame-gen unavailable)")
@@ -956,6 +963,23 @@ class LsfgForegroundService : Service() {
         engine.startCapture(targetPackage, width, height, maxCaptureFps(cfg))
     }
 
+    /**
+     * Size to capture and interpolate at for a [width]x[height] overlay surface. The
+     * output is scaled back up to the surface, so the aspect ratio is kept. Every
+     * stage costs time per pixel, and 1440-line phones can't keep up at full size.
+     */
+    private fun renderSize(
+        width: Int,
+        height: Int,
+        cfg: com.lsfg.android.prefs.LsfgConfig,
+    ): Pair<Int, Int> {
+        val shortSide = minOf(width, height)
+        if (cfg.fullResCapture || shortSide <= MAX_SHORT_SIDE) return width to height
+        // Even sizes only, as some drivers pad odd ones.
+        fun scaled(v: Int) = (v.toLong() * MAX_SHORT_SIDE / shortSide).toInt() and 1.inv()
+        return scaled(width) to scaled(height)
+    }
+
     private fun maxCaptureFps(cfg: com.lsfg.android.prefs.LsfgConfig): Int {
         val cap = cfg.targetFpsCap.takeIf { it > 0 }
         val refresh = cfg.vsyncRefreshOverride.hz.takeIf { it > 0 }
@@ -1019,6 +1043,7 @@ class LsfgForegroundService : Service() {
         @Volatile
         var lastBenchmarkReport: File? = null
 
+        private const val MAX_SHORT_SIDE = 1080
         const val ACTION_START = "com.lsfg.android.action.START_SESSION"
         const val ACTION_STOP = "com.lsfg.android.action.STOP_SESSION"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -1031,6 +1056,10 @@ class LsfgForegroundService : Service() {
         // (multiplier x2/x3/x4) and produces a shareable report. The session
         // is stopped automatically when the report is ready.
         const val EXTRA_BENCHMARK_REQUESTED = "benchmark_requested"
+
+        // True when the session is started over a target that is already on screen
+        // (Automatic Overlay, Quick Settings tile), so it must not be launched again.
+        const val EXTRA_TARGET_RUNNING = "target_running"
 
         fun buildStartIntent(
             ctx: Context,
