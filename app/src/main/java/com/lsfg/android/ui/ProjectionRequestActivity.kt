@@ -16,7 +16,8 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.session.LsfgForegroundService
 
 /**
- * Translucent activity used by the Automatic Overlay flow to obtain a
+ * Translucent activity used by the Automatic Overlay flow and the Quick
+ * Settings tile to start a session over a running game, and to obtain a
  * MediaProjection consent token from a non-foreground context.
  *
  * The accessibility service that detects foreground apps cannot launch
@@ -55,7 +56,24 @@ class ProjectionRequestActivity : Activity() {
                 targetPackage = targetPackage,
                 fpsCounter = prefs.fpsCounterEnabled,
             )
-            ContextCompat.startForegroundService(this, intent)
+            ContextCompat.startForegroundService(
+                this,
+                intent.putExtra(LsfgForegroundService.EXTRA_TARGET_RUNNING, true),
+            )
+            finish()
+            return
+        }
+        if (prefs.captureSource == CaptureSource.ROOT) {
+            // Root capture needs no MediaProjection consent either.
+            val intent = LsfgForegroundService.buildRootStartIntent(
+                ctx = this,
+                targetPackage = targetPackage,
+                fpsCounter = prefs.fpsCounterEnabled,
+            )
+            ContextCompat.startForegroundService(
+                this,
+                intent.putExtra(LsfgForegroundService.EXTRA_TARGET_RUNNING, true),
+            )
             finish()
             return
         }
@@ -92,7 +110,10 @@ class ProjectionRequestActivity : Activity() {
             fpsCounter = prefs.fpsCounterEnabled,
             captureSource = prefs.captureSource,
         )
-        ContextCompat.startForegroundService(this, intent)
+        ContextCompat.startForegroundService(
+            this,
+            intent.putExtra(LsfgForegroundService.EXTRA_TARGET_RUNNING, true),
+        )
         finish()
     }
 }

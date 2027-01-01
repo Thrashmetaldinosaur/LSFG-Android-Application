@@ -34,7 +34,8 @@ object AutoOverlayController {
     private var lastForegroundPkg: String? = null
 
     @Volatile
-    private var sessionActive: Boolean = false
+    var sessionActive: Boolean = false
+        private set
 
     @Volatile
     private var dot: LauncherDotOverlay? = null

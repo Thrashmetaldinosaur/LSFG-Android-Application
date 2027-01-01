@@ -51,6 +51,9 @@ class LsfgForegroundService : Service() {
     private var overlay: OverlayManager? = null
     private var drawer: SettingsDrawerOverlay? = null
     private var targetPkgPending: String? = null
+    /** App this session captures; may differ from the one chosen on the home screen. */
+    private var sessionTarget: String? = null
+    private var targetAlreadyRunning = false
     private var initialCaptureStarted: Boolean = false
     private var lsfgContextActive: Boolean = false
     private var lastSurface: Surface? = null
@@ -212,6 +215,7 @@ class LsfgForegroundService : Service() {
         // The session is gone — the launcher dot may want to re-appear if the
         // target app is still in the foreground.
         AutoOverlayController.onSessionStopped(applicationContext)
+        LsfgTileService.refresh(this)
     }
 
     private fun handleStart(intent: Intent) {
@@ -284,11 +288,14 @@ class LsfgForegroundService : Service() {
         val ov = OverlayManager(this)
         overlay = ov
         targetPkgPending = targetPkg
+        sessionTarget = targetPkg
+        targetAlreadyRunning = intent.getBooleanExtra(EXTRA_TARGET_RUNNING, false)
         initialCaptureStarted = false
 
         // Tell the Automatic Overlay controller that the full session has started:
         // it hides the floating dot until we tear down again.
         AutoOverlayController.onSessionStarted(targetPkg)
+        LsfgTileService.refresh(this)
 
         val cap = if (proj != null) CaptureEngine(this, proj) else null
         capture = cap
@@ -483,7 +490,8 @@ class LsfgForegroundService : Service() {
                 LsfgLog.i(TAG, "About to launch target: pkg=$pkg")
                 if (pkg != null) {
                     targetPkgPending = null
-                    launchTarget(pkg)
+                    // Started over a running game: launching it again could reset it.
+                    if (!targetAlreadyRunning) launchTarget(pkg)
                     pendingPrivilegedVideoStart?.let { start ->
                         pendingPrivilegedVideoStart = null
                         mainHandler.postDelayed({
@@ -749,7 +757,7 @@ class LsfgForegroundService : Service() {
                         activeRenderH = targetH
                         cap?.setLsfgMode(targetW, targetH)
                         cap?.setLsfgNativeInputEnabled(true)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
+                        val reinitTarget = sessionTarget ?: LsfgPreferences(this).load().targetPackage
                         startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
                         startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
                         mainHandler.post {
@@ -760,7 +768,7 @@ class LsfgForegroundService : Service() {
                         activeRenderW = 0
                         activeRenderH = 0
                         if (surface != null) cap?.setSurface(surface, targetW, targetH)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
+                        val reinitTarget = sessionTarget ?: LsfgPreferences(this).load().targetPackage
                         startShizukuVideo(shizukuCapture, reinitTarget, targetW, targetH, cfg)
                         startRootVideo(rootCapture, reinitTarget, targetW, targetH, cfg)
                         mainHandler.post {
@@ -806,7 +814,7 @@ class LsfgForegroundService : Service() {
             override fun activeRenderWidth(): Int = activeRenderW
             override fun activeRenderHeight(): Int = activeRenderH
             override fun targetPackage(): String? =
-                LsfgPreferences(this@LsfgForegroundService).load().targetPackage
+                sessionTarget ?: LsfgPreferences(this@LsfgForegroundService).load().targetPackage
             override fun vsyncPeriodNs(): Long {
                 val hz = runCatching {
                     val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
@@ -1031,6 +1039,10 @@ class LsfgForegroundService : Service() {
         // (multiplier x2/x3/x4) and produces a shareable report. The session
         // is stopped automatically when the report is ready.
         const val EXTRA_BENCHMARK_REQUESTED = "benchmark_requested"
+
+        // True when the session is started over a target that is already on screen
+        // (Automatic Overlay, Quick Settings tile), so it must not be launched again.
+        const val EXTRA_TARGET_RUNNING = "target_running"
 
         fun buildStartIntent(
             ctx: Context,
