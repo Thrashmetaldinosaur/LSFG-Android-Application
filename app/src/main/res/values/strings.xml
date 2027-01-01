@@ -90,6 +90,8 @@
     <string name="param_performance_mode_desc">Use the faster, lower-quality shader variant. Recommended on mid-range GPUs.</string>
     <string name="param_hdr">HDR mode</string>
     <string name="param_hdr_desc">Enable only if your device and game output HDR.</string>
+    <string name="param_full_res">Full-resolution capture</string>
+    <string name="param_full_res_desc">Sharper on screens with more than 1080 lines, but much slower. When off, the game is captured at 1080 lines and scaled up. Applies to the next session.</string>
     <string name="param_anti_artifacts">Anti-artifacts Mode</string>
     <string name="param_anti_artifacts_desc">Suppress generated frames during very fast camera movement to reduce missing character parts and warping. Off by default.</string>
     <string name="param_framegen_fp16">FP16 frame-gen shaders</string>

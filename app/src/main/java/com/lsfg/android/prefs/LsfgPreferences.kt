@@ -13,6 +13,8 @@ data class LsfgConfig(
     val performanceMode: Boolean,
     val hdrMode: Boolean,
     val antiArtifacts: Boolean,
+    /** Capture at the full screen resolution instead of at most 1080 lines on the short side. */
+    val fullResCapture: Boolean,
     /**
      * When true, the render loop loads the precompiled SPIR-V FP16 shader
      * variants from Lossless.dll (resource IDs 304..351) instead of
@@ -232,6 +234,7 @@ class LsfgPreferences(ctx: Context) {
         performanceMode = prefs.getBoolean(KEY_PERF, true),
         hdrMode = prefs.getBoolean(KEY_HDR, false),
         antiArtifacts = prefs.getBoolean(KEY_ANTI_ARTIFACTS, false),
+        fullResCapture = prefs.getBoolean(KEY_FULL_RES_CAPTURE, false),
         framegenFp16 = prefs.getBoolean(KEY_FRAMEGEN_FP16, false),
         targetPackage = prefs.getString(KEY_TARGET, null),
         captureSource = CaptureSource.fromPref(prefs.getString(KEY_CAPTURE_SOURCE, null)),
@@ -295,6 +298,7 @@ class LsfgPreferences(ctx: Context) {
     fun setFlowScale(value: Float) = prefs.edit().putFloat(KEY_FLOW_SCALE, value).apply()
     fun setPerformance(value: Boolean) = prefs.edit().putBoolean(KEY_PERF, value).apply()
     fun setHdr(value: Boolean) = prefs.edit().putBoolean(KEY_HDR, value).apply()
+    fun setFullResCapture(value: Boolean) = prefs.edit().putBoolean(KEY_FULL_RES_CAPTURE, value).apply()
     fun setAntiArtifacts(value: Boolean) = prefs.edit().putBoolean(KEY_ANTI_ARTIFACTS, value).apply()
     fun setFramegenFp16(value: Boolean) = prefs.edit().putBoolean(KEY_FRAMEGEN_FP16, value).apply()
     fun setTargetPackage(pkg: String?) = prefs.edit().putString(KEY_TARGET, pkg).apply()
@@ -372,6 +376,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FLOW_SCALE = "flow_scale"
         private const val KEY_PERF = "performance"
         private const val KEY_HDR = "hdr"
+        private const val KEY_FULL_RES_CAPTURE = "full_res_capture"
         private const val KEY_ANTI_ARTIFACTS = "anti_artifacts"
         private const val KEY_FRAMEGEN_FP16 = "framegen_fp16"
         private const val KEY_TARGET = "target_pkg"
