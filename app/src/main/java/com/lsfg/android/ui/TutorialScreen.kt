@@ -204,6 +204,12 @@ private val tutorialSteps: List<TutorialStep> = listOf(
     ),
 
     TutorialStep(
+        title = "6. Starting the overlay — From inside a game",
+        description = "You can also start LSFG over a game that is already running. On the home screen tap \"Add the LSFG button\" (Android 13 or newer), or open quick settings, tap the pencil and drag LSFG to your buttons. Then open a game, swipe down from the top of the screen and tap LSFG. Tap it again to turn LSFG off.",
+        image = null,
+    ),
+
+    TutorialStep(
         title = "7. Overlay menu — Step 1",
         description = "If you picked the icon button from the settings, this is how it appears on the side of the screen during a session — tap it to open the overlay menu.",
         image = R.drawable.tutorial_step_22,

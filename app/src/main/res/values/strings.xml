@@ -85,7 +85,7 @@
     <string name="param_auto_multiplier">Automatic multiplier</string>
     <string name="param_auto_multiplier_desc">Follows the game\'s frame rate to fill the screen\'s refresh rate. On a 120 Hz screen: 2× at 60 fps, 3× at 40 or 50, 4× at 30. Turn off to choose it yourself.</string>
     <string name="param_limit_game_60">Limit the game to 60 fps</string>
-    <string name="param_limit_game_60_desc">For games and emulators that draw more than 60 frames a second, which costs the GPU twice the work. Root only, from the next start. In RetroArch also set the vertical sync swap interval to 1, or games run at half speed.</string>
+    <string name="param_limit_game_60_desc">Saves GPU power in games and emulators that draw more than 60 frames a second. Works from the next start of LSFG.\n\nRetroArch: first set Settings → Video → Synchronization → Vertical Sync Swap Interval to 1. On Auto, games would run at half speed.</string>
     <string name="param_multiplier">Frame multiplier</string>
     <string name="param_multiplier_desc">Number of frames produced per real frame. 2 = one interpolated frame between each pair. 3–4 recommended on mobile.</string>
     <string name="param_flow_scale">Flow scale</string>
@@ -175,6 +175,12 @@
     <string name="app_picker_hint">Pick the game or app you want to apply frame generation to. It will be launched when you start the session.</string>
 
     <string name="tile_label">LSFG</string>
+    <string name="tile_card_title">Start LSFG inside a game</string>
+    <string name="tile_card_body_root">With the LSFG button in quick settings you don\'t have to come back to this app. Open any game, swipe down from the top of the screen and tap LSFG. Tap it again to turn it off.</string>
+    <string name="tile_card_body_target">With the LSFG button in quick settings you can turn LSFG on while you play. Choose your game once under \"Target app\" below. Then open the game, swipe down from the top of the screen and tap LSFG. Tap it again to turn it off.</string>
+    <string name="tile_card_add">Add the LSFG button</string>
+    <string name="tile_card_added">✓ The LSFG button is in your quick settings. Can\'t see it? Android adds it on the last page: swipe left. To move it to the front, tap the pencil and drag it.</string>
+    <string name="tile_card_manual">To add it: swipe down twice from the top of the screen, tap the pencil and drag LSFG to your buttons.</string>
     <string name="tile_open_game_first">Open a game first, then tap LSFG.</string>
     <string name="nav_automatic_overlay">Automatic Overlay</string>
     <string name="automatic_overlay_title">Automatic Overlay</string>

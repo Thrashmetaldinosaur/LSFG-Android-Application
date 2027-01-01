@@ -25,8 +25,20 @@ import com.lsfg.android.ui.ProjectionRequestActivity
  */
 class LsfgTileService : TileService() {
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        LsfgPreferences(this).setTileAdded(true)
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        LsfgPreferences(this).setTileAdded(false)
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        // Also covers a tile that was added with an older version of the app.
+        LsfgPreferences(this).setTileAdded(true)
         val tile = qsTile ?: return
         tile.state = if (AutoOverlayController.sessionActive) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()

@@ -392,6 +392,8 @@ fun HomeScreen(nav: NavHostController) {
 
         }
 
+        QuickTileCard(state.captureSource)
+
         // Limitation notice
         LsfgCard {
             Row(verticalAlignment = Alignment.Top) {

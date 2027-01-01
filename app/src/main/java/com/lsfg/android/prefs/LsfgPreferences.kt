@@ -301,6 +301,8 @@ class LsfgPreferences(ctx: Context) {
 
     fun setLsfgEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_LSFG_ENABLED, value).apply()
     fun setAutoMultiplier(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MULTIPLIER, value).apply()
+    fun isTileAdded(): Boolean = prefs.getBoolean(KEY_TILE_ADDED, false)
+    fun setTileAdded(value: Boolean) = prefs.edit().putBoolean(KEY_TILE_ADDED, value).apply()
     fun setLimitGameTo60(value: Boolean) = prefs.edit().putBoolean(KEY_LIMIT_GAME_60, value).apply()
     fun setMultiplier(value: Int) = prefs.edit().putInt(KEY_MULTIPLIER, value).apply()
     fun setFlowScale(value: Float) = prefs.edit().putFloat(KEY_FLOW_SCALE, value).apply()
@@ -383,6 +385,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_MULTIPLIER = "multiplier"
         private const val KEY_AUTO_MULTIPLIER = "auto_multiplier"
         private const val KEY_LIMIT_GAME_60 = "limit_game_60"
+        private const val KEY_TILE_ADDED = "qs_tile_added"
         private const val KEY_FLOW_SCALE = "flow_scale"
         private const val KEY_PERF = "performance"
         private const val KEY_HDR = "hdr"
