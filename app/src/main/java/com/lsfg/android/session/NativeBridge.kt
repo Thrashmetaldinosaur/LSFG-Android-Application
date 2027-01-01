@@ -50,7 +50,7 @@ object NativeBridge {
 
     /**
      * Initialises the Vulkan session, allocates ping-pong AHardwareBuffer-backed input images
-     * plus [multiplier]-many output images, and creates a framegen LSFG_3_1 context.
+     * ([multiplier] 0 = follow the game's frame rate) plus [multiplier]-many output images, and creates a framegen LSFG_3_1 context.
      *
      * @return 0 on success; negative codes from android_vk_session.hpp / lsfg_render_loop.hpp
      *   describe specific failures (no Vulkan, missing extensions, AHB allocation failure, etc.).

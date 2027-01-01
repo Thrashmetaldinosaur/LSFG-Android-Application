@@ -28,6 +28,7 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         shadersReady = false,
         lsfgEnabled = true,
         multiplier = 2,
+        autoMultiplier = true,
         flowScale = 1.0f,
         performanceMode = true,
         hdrMode = false,

@@ -1,5 +1,6 @@
 #include "lsfg_render_loop.hpp"
 #include "frame_hash.hpp"
+#include "auto_multiplier.hpp"
 #include "present_scheduler.hpp"
 #include "android_vk_session.hpp"
 #include "android_vk_probe.hpp"
@@ -22,6 +23,7 @@
 #include <android/hardware_buffer.h>
 
 #include <array>
+#include <span>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -105,6 +107,15 @@ struct State {
     float flowScale = 1.0f;
     int32_t framegenCtxId = -1;
     int multiplier = 2;          // generationCount
+
+    // Automatic multiplier: follows the game's frame rate. Framegen has one fixed
+    // count per device, so a change rebuilds it, on a thread of its own while the
+    // worker keeps showing the real frames.
+    bool autoMultiplier = false;
+    std::string cacheDir;
+    std::thread rebuildThread;
+    enum class Rebuild { Idle, Running, Done };
+    std::atomic<Rebuild> rebuild{Rebuild::Idle};
 
     VulkanSession vk{};
 
@@ -681,7 +692,7 @@ bool createSwapchain() {
     // that used up the images, the next copy would wait for the display too.
     uint32_t imageCount = caps.minImageCount + 1;
     if (g.vk.hasDisplayTiming) {
-        imageCount = std::max(imageCount, static_cast<uint32_t>(g.multiplier) + 7u);
+        imageCount = std::max(imageCount, static_cast<uint32_t>(g.outputs.size()) + 7u);
     }
     if (caps.maxImageCount > 0 && imageCount > caps.maxImageCount) {
         imageCount = caps.maxImageCount;
@@ -1490,8 +1501,9 @@ bool createFramegenContext() {
         return false;
     }
     std::vector<AHardwareBuffer*> outAhbs;
-    outAhbs.reserve(g.outputs.size());
-    for (auto &o : g.outputs) {
+    outAhbs.reserve(static_cast<size_t>(g.multiplier));
+    for (int i = 0; i < g.multiplier; ++i) {
+        const auto &o = g.outputs[static_cast<size_t>(i)];
         if (o.ahb == nullptr) {
             LOGE("Output AhbImage missing AHB pointer");
             return false;
@@ -1514,6 +1526,35 @@ bool createFramegenContext() {
         return false;
     }
     return true;
+}
+
+void destroyFramegen() {
+    if (g.framegenCtxId >= 0) {
+        try {
+            if (g.performanceMode) LSFG_3_1P::deleteContext(g.framegenCtxId);
+            else                   LSFG_3_1::deleteContext(g.framegenCtxId);
+        } catch (...) {}
+        g.framegenCtxId = -1;
+    }
+    if (g.framegenInitOk) {
+        try {
+            if (g.performanceMode) LSFG_3_1P::finalize();
+            else                   LSFG_3_1::finalize();
+        } catch (...) {}
+        g.framegenInitOk = false;
+    }
+}
+
+// Runs on g.rebuildThread after g.multiplier changed.
+void rebuildFramegen() {
+    const auto started = State::Clock::now();
+    destroyFramegen();
+    g.framegenInitOk = initFramegen(g.cacheDir.c_str());
+    if (!g.framegenInitOk || !createFramegenContext()) g.framegenCtxId = -1;
+    LOGW("framegen rebuilt for %dx in %lld ms, ctxId=%d", g.multiplier + 1,
+         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+             State::Clock::now() - started).count()), g.framegenCtxId);
+    g.rebuild.store(State::Rebuild::Done, std::memory_order_release);
 }
 
 // Output blit. Has two paths:
@@ -1835,6 +1876,7 @@ void workerThread() {
         uint32_t dropped  = 0;
     } prof{};
     constexpr uint32_t kProfileWindow = 60;
+    AutoMultiplier autoMultiplier{};
 
     // Clear the overlay to fully transparent before the capture loop starts.
     // The overlay ANativeWindow retains the last posted buffer across sessions,
@@ -1880,6 +1922,16 @@ void workerThread() {
             g.pending.pop_front();
         }
         const auto frameWorkStartedAt = State::Clock::now();
+        // Framegen was just rebuilt: it starts counting at 0 and has no history.
+        bool seedBothSlots = g.framesCopied == 0;
+        if (g.rebuild.load(std::memory_order_acquire) == State::Rebuild::Done) {
+            g.rebuildThread.join();
+            g.rebuild.store(State::Rebuild::Idle, std::memory_order_relaxed);
+            g.presentsDone = 0;
+            seedBothSlots = true;
+        }
+        const bool rebuilding =
+            g.rebuild.load(std::memory_order_relaxed) == State::Rebuild::Running;
         prof.queueNs += std::chrono::duration_cast<std::chrono::nanoseconds>(
             frameWorkStartedAt - pendingFrame.queuedAt).count();
         AHardwareBuffer *ahb = pendingFrame.ahb;
@@ -1942,7 +1994,7 @@ void workerThread() {
             sampleAhb(src.ahb, lbl);
         }
 
-        const bool runFramegen = g.framegenCtxId >= 0
+        const bool runFramegen = (rebuilding || g.framegenCtxId >= 0)
                                  && !g.bypass.load(std::memory_order_relaxed)
                                  && !g.framegenAutoDisabled.load(std::memory_order_relaxed);
         // First change after a still picture: show it right away. Pacing it would
@@ -1956,7 +2008,7 @@ void workerThread() {
         // slots with the same pixels. That makes the optical flow for the first
         // present a no-op (same image on both inputs) and the output equals the
         // input — clean instead of ghosted.
-        if (g.framesCopied == 0) {
+        if (seedBothSlots) {
             if (!processRealFrameIntoSlot(src, g.inSlot[0]) ||
                     !processRealFrameIntoSlot(src, g.inSlot[1])) {
                 LOGW("bootstrap frame input processing failed");
@@ -1995,6 +2047,7 @@ void workerThread() {
             && g.framesCopied > 1
             && shouldSuppressGeneratedFrames(prevLuma, pendingFrame.luma);
         prevLuma = pendingFrame.luma;
+        if (rebuilding) suppressGeneratedFrames = true;
 
         destroyAhbImage(g.vk, src);
         AHardwareBuffer_release(ahb);
@@ -2020,7 +2073,9 @@ void workerThread() {
             // No semaphores in this minimal path — synchronous via queue idle.
             std::vector<int> outSems;  // empty
             try {
-                if (g.performanceMode)
+                if (rebuilding) {
+                    // Nothing to run: only the real frame is shown.
+                } else if (g.performanceMode)
                     LSFG_3_1P::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
                 else
                     LSFG_3_1::presentContext(g.framegenCtxId, /*inSem*/ -1, outSems);
@@ -2050,8 +2105,11 @@ void workerThread() {
             // output AHB for the blit. Framegen and our session use different
             // VkDevices, so vkDeviceWaitIdle on either is necessary — without
             // an explicit shared semaphore this is the only correct sync.
-            if (g.performanceMode) LSFG_3_1P::waitIdle();
-            else                   LSFG_3_1::waitIdle();
+            if (!rebuilding) {
+                if (g.performanceMode) LSFG_3_1P::waitIdle();
+                else                   LSFG_3_1::waitIdle();
+            }
+            const std::span<AhbImage> outputs(g.outputs.data(), static_cast<size_t>(g.multiplier));
             // PROFILE: cross-device sync complete; outputs ready to read.
             const auto tWaitIdleDone = State::Clock::now();
 
@@ -2204,7 +2262,7 @@ void workerThread() {
                 pendingFrame.captureTimestampNs > 0;
             if (timed && !firstAfterIdle && smoothIntervalNs > 0.0) {
                 const int generated =
-                    suppressGeneratedFrames ? 0 : static_cast<int>(g.outputs.size());
+                    suppressGeneratedFrames ? 0 : static_cast<int>(outputs.size());
                 const std::vector<int64_t> at = g.scheduler.plan(
                     pendingFrame.captureTimestampNs, generated,
                     static_cast<int64_t>(smoothIntervalNs));
@@ -2216,7 +2274,7 @@ void workerThread() {
                     g.presentAtNs = t;
                     g.presentContentNs = first ? g.scheduler.contentTime() : 0;
                     first = false;
-                    timedBlit(i < generated ? g.outputs[static_cast<size_t>(i)]
+                    timedBlit(i < generated ? outputs[static_cast<size_t>(i)]
                                             : g.inSlot[newSlot]);
                 }
             } else if (suppressGeneratedFrames) {
@@ -2228,7 +2286,7 @@ void workerThread() {
                 // quick camera pans. Advance framegen to keep its internal frame
                 // index synchronized, but anchor this pair on the real capture.
                 if (!realFrameShown) timedBlit(g.inSlot[newSlot]);
-            } else if (!g.outputs.empty() && captureInterval != State::Clock::duration::zero()) {
+            } else if (!outputs.empty() && captureInterval != State::Clock::duration::zero()) {
                 // Pacing strategy differs by regime:
                 //
                 // Fast sources (30+ fps): compute takes a large fraction of the
@@ -2252,7 +2310,7 @@ void workerThread() {
                 if (remainingBudget < State::Clock::duration::zero()) {
                     remainingBudget = State::Clock::duration::zero();
                 }
-                const auto slotCount = static_cast<int64_t>(g.outputs.size() + 1);
+                const auto slotCount = static_cast<int64_t>(outputs.size() + 1);
                 // Evenly spaced if the work leaves room for it, else what is left.
                 const auto step = std::min<State::Clock::duration>(
                     captureInterval / slotCount,
@@ -2262,7 +2320,7 @@ void workerThread() {
                 // vsync-aligned sleep knows whether a pending deadline would
                 // collide with the SurfaceFlinger slot we just used.
                 auto lastPostedAt = now;
-                for (auto &o : g.outputs) {
+                for (auto &o : outputs) {
                     // Blit first, then sleep: the generated output is ready the
                     // moment waitIdle() returns, so delaying the first blit by
                     // `step` adds deterministic latency to every frame and the
@@ -2286,14 +2344,15 @@ void workerThread() {
                 }
                 timedBlit(g.inSlot[newSlot]);
             } else {
-                for (auto &o : g.outputs) timedBlit(o);
+                for (auto &o : outputs) timedBlit(o);
                 timedBlit(g.inSlot[newSlot]);
             }
 
             if (!suppressGeneratedFrames) {
-                g.generatedFrames.fetch_add(g.outputs.size(), std::memory_order_relaxed);
+                g.generatedFrames.fetch_add(outputs.size(), std::memory_order_relaxed);
             }
-            g.presentsDone++;  // keep our slot indexing in sync with framegen's frameIdx
+            // keep our slot indexing in sync with framegen's frameIdx
+            if (!rebuilding) g.presentsDone++;
 
             // PROFILE: accumulate this frame's segments and emit a summary
             // every kProfileWindow frames. Numbers reported are AVERAGES over
@@ -2308,6 +2367,23 @@ void workerThread() {
             prof.blitNs     += blitWorkNsThisFrame;
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
             prof.samples++;
+            if (g.autoMultiplier && timed && !rebuilding && !suppressGeneratedFrames) {
+                const int64_t framegenNs =
+                    std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();
+                const int64_t otherNs =
+                    std::chrono::duration_cast<ns>(tPresentDone - frameWorkStartedAt).count();
+                const int want = autoMultiplier.update(
+                    static_cast<int64_t>(smoothIntervalNs),
+                    g.scheduler.period(), g.multiplier + 1, otherNs, framegenNs,
+                    blitWorkNsThisFrame);
+                if (want != g.multiplier + 1) {
+                    LOGW("automatic multiplier: %dx -> %dx (a new frame every %.1f ms)",
+                         g.multiplier + 1, want, smoothIntervalNs / 1e6);
+                    g.multiplier = want - 1;
+                    g.rebuild.store(State::Rebuild::Running, std::memory_order_relaxed);
+                    g.rebuildThread = std::thread(rebuildFramegen);
+                }
+            }
             if (prof.samples >= kProfileWindow) {
                 const double n = static_cast<double>(prof.samples);
                 const double avgWaitIdleMs = (prof.waitIdleNs / n) / 1'000'000.0;
@@ -2364,6 +2440,9 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // framegen's generationCount is how many *extra* frames to interpolate per input
     // pair. So generationCount = multiplier - 1, and we allocate that many output AHBs.
     // (Mirrors lsfg-vk-android/src/context.cpp:80-81,101.)
+    // 0 = automatic: start at 2x, see AutoMultiplier.
+    g.autoMultiplier = cfg.multiplier == 0;
+    g.cacheDir = cacheDir ? cacheDir : "";
     const int totalMult = cfg.multiplier > 1 ? cfg.multiplier : 2;
     g.multiplier = totalMult - 1;  // generationCount = N extra frames per pair
     g.performanceMode = cfg.performance;
@@ -2490,8 +2569,9 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
         initInSlotImageLayout(g.inSlot[i].image);
     }
     // Number of outputs = generationCount, matching framegen "level".
-    g.outputs.resize(g.multiplier);
-    for (int i = 0; i < g.multiplier; ++i) {
+    const int outputCount = g.autoMultiplier ? AutoMultiplier::kMax - 1 : g.multiplier;
+    g.outputs.resize(static_cast<size_t>(outputCount));
+    for (int i = 0; i < outputCount; ++i) {
         rc = createAhbImage(g.vk, renderW, renderH, fmt, g.outputs[i]);
         if (rc != kOk) {
             LOGE("createAhbImage(output %d) failed rc=%d", i, rc);
@@ -2667,26 +2747,15 @@ void shutdownRenderLoop() {
     }
     g.pendingCv.notify_all();
     if (g.worker.joinable()) g.worker.join();
+    if (g.rebuildThread.joinable()) g.rebuildThread.join();
+    g.rebuild.store(State::Rebuild::Idle, std::memory_order_relaxed);
 
     {
         std::lock_guard<std::mutex> lock(g.mu);
         for (const auto &pendingFrame : g.pending) AHardwareBuffer_release(pendingFrame.ahb);
         g.pending.clear();
 
-        if (g.framegenCtxId >= 0) {
-            try {
-                if (g.performanceMode) LSFG_3_1P::deleteContext(g.framegenCtxId);
-                else                   LSFG_3_1::deleteContext(g.framegenCtxId);
-            } catch (...) {}
-            g.framegenCtxId = -1;
-        }
-        if (g.framegenInitOk) {
-            try {
-                if (g.performanceMode) LSFG_3_1P::finalize();
-                else                   LSFG_3_1::finalize();
-            } catch (...) {}
-            g.framegenInitOk = false;
-        }
+        destroyFramegen();
 
         for (auto &o : g.outputs) destroyAhbImage(g.vk, o);
         g.outputs.clear();

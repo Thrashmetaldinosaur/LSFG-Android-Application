@@ -121,19 +121,31 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(8.dp))
 
-            ValueSlider(
-                title = stringResource(R.string.param_multiplier),
-                valueDisplay = "${state.multiplier}×",
-                description = stringResource(R.string.param_multiplier_desc),
-                value = state.multiplier.toFloat(),
-                range = 2f..8f,
-                steps = 5,
-                leadingIcon = Icons.Filled.Timeline,
-                onValueChange = {
-                    prefs.setMultiplier(it.toInt().coerceIn(2, 8))
+            ToggleRow(
+                icon = Icons.Filled.Timeline,
+                title = stringResource(R.string.param_auto_multiplier),
+                description = stringResource(R.string.param_auto_multiplier_desc),
+                checked = state.autoMultiplier,
+                onCheckedChange = {
+                    prefs.setAutoMultiplier(it)
                     refreshConfigState(prefs)
                 },
             )
+            if (!state.autoMultiplier) {
+                ValueSlider(
+                    title = stringResource(R.string.param_multiplier),
+                    valueDisplay = "${state.multiplier}×",
+                    description = stringResource(R.string.param_multiplier_desc),
+                    value = state.multiplier.toFloat(),
+                    range = 2f..8f,
+                    steps = 5,
+                    leadingIcon = Icons.Filled.Timeline,
+                    onValueChange = {
+                        prefs.setMultiplier(it.toInt().coerceIn(2, 8))
+                        refreshConfigState(prefs)
+                    },
+                )
+            }
 
             ValueSlider(
                 title = stringResource(R.string.param_flow_scale),

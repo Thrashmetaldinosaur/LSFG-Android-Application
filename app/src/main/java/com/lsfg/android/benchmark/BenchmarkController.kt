@@ -137,6 +137,7 @@ object BenchmarkController {
 
         // Snapshot now so even an early failure restores the user's prefs.
         val savedMultiplier = originalConfig.multiplier
+        val savedAutoMultiplier = originalConfig.autoMultiplier
         val savedFlowScale = originalConfig.flowScale
         val savedPerformance = originalConfig.performanceMode
         val savedAntiArtifacts = originalConfig.antiArtifacts
@@ -166,6 +167,7 @@ object BenchmarkController {
             prefs.setFlowScale(BenchmarkConfig.FLOW_SCALE)
             prefs.setPerformance(BenchmarkConfig.PERFORMANCE_MODE)
             prefs.setAntiArtifacts(false)
+            prefs.setAutoMultiplier(false)
             prefs.setNpuPostProcessingEnabled(false)
             prefs.setNpuPostProcessingPreset(NpuPostProcessingPreset.OFF)
             prefs.setCpuPostProcessingEnabled(false)
@@ -271,6 +273,7 @@ object BenchmarkController {
             // the native context for a few ms before tear-down.
             runCatching {
                 prefs.setMultiplier(savedMultiplier)
+                prefs.setAutoMultiplier(savedAutoMultiplier)
                 prefs.setFlowScale(savedFlowScale)
                 prefs.setPerformance(savedPerformance)
                 prefs.setAntiArtifacts(savedAntiArtifacts)

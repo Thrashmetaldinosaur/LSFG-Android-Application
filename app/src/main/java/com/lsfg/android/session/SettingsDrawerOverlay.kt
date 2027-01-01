@@ -407,19 +407,33 @@ class SettingsDrawerOverlay(
 
         frameGenSection.addView(sectionSpacer(8))
 
+        val manualMultiplier = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (initial.autoMultiplier) View.GONE else View.VISIBLE
+        }
+        frameGenSection.addView(switchRow(
+            label = "Automatic multiplier",
+            initial = initial.autoMultiplier,
+        ) {
+            Log.i(TAG, "live: autoMultiplier=$it")
+            prefs.setAutoMultiplier(it)
+            manualMultiplier.visibility = if (it) View.GONE else View.VISIBLE
+            liveParamsListener?.onParamsChanged()
+        })
+
         val multiplierValue = TextView(ctx).apply {
             setTextColor(COLOR_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
             text = "${initial.multiplier}×"
         }
-        frameGenSection.addView(
+        manualMultiplier.addView(
             sliderRow(
                 labelText = "Frame multiplier",
                 valueView = multiplierValue,
             ),
         )
-        frameGenSection.addView(SeekBar(ctx).apply {
+        manualMultiplier.addView(SeekBar(ctx).apply {
             max = 6
             progress = (initial.multiplier - 2).coerceIn(0, 6)
             progressDrawable = buildSeekTrack()
@@ -453,6 +467,8 @@ class SettingsDrawerOverlay(
                 }
             })
         })
+
+        frameGenSection.addView(manualMultiplier)
 
         frameGenSection.addView(sectionSpacer(10))
 

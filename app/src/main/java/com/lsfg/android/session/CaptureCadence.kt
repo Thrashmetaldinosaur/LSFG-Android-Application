@@ -27,6 +27,8 @@ class CaptureCadence {
     private var sinceProbe = 0
     private var probing = false
     private var extraFound = 0
+    private var foundEarly = false
+    private var earlyInRow = 0
     private var retrying = false
     private var lateInRow = 0
     private var hitsInRow = 0
@@ -49,15 +51,32 @@ class CaptureCadence {
             return
         }
         if (probing) {
-            if (!isNew) {
-                sinceProbe = 0
-                extraFound = 0
-            } else {
-                // Look again soon: once may be a picture that came early.
-                sinceProbe = PROBE_EVERY - 3
-                if (++extraFound >= EXTRA_LIMIT) watchAll()
-            }
+            sinceProbe = 0
+            foundEarly = isNew // the next capture tells what it was
+            if (!isNew) extraFound = 0
             return
+        }
+        if (foundEarly) {
+            foundEarly = false
+            sinceProbe = PROBE_EVERY - 3 // look again soon
+            if (isNew) {
+                // Something new on both: the game got faster.
+                if (++extraFound >= EXTRA_LIMIT) {
+                    watchAll()
+                    return
+                }
+            } else {
+                // Nothing since: this picture just came early.
+                extraFound = 0
+                while (next <= refresh) next += divisor
+                if (++earlyInRow >= SHIFT_AFTER) {
+                    next-- // always early: that is the beat now
+                    earlyInRow = 0
+                }
+                return
+            }
+        } else if (isNew && retrying) {
+            earlyInRow = 0
         }
         if (!isNew) {
             hitsInRow = 0
@@ -98,6 +117,8 @@ class CaptureCadence {
         while (next % rounded != beat) next++
         sinceProbe = 0
         extraFound = 0
+        foundEarly = false
+        earlyInRow = 0
         retrying = false
         lateInRow = 0
         hitsInRow = 0
