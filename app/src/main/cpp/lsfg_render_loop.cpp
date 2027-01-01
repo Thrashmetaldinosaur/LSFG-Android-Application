@@ -1936,6 +1936,26 @@ void workerThread() {
         const bool runFramegen = g.framegenCtxId >= 0
                                  && !g.bypass.load(std::memory_order_relaxed)
                                  && !g.framegenAutoDisabled.load(std::memory_order_relaxed);
+        // First change after a still picture: show it right away. Pacing it would
+        // delay it by half of the (meaningless) gap since the previous change, and
+        // waiting for framegen is slow here too, because the GPU has clocked down.
+        const bool firstAfterIdle =
+            havePrevCaptureTimestamp &&
+            pendingFrame.captureTimestampNs - prevCaptureTimestampNs > kIdleGapNs;
+        bool realFrameShown = false;
+        if (runFramegen && firstAfterIdle) {
+            blitOutputToWindow(g.inSlot[newSlot]);
+            realFrameShown = true;
+            const auto msSince = [&pendingFrame](State::Clock::time_point t) {
+                return (std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    t.time_since_epoch()).count() - pendingFrame.captureTimestampNs) / 1e6;
+            };
+            LOGI("after idle: queued=%.1f picked=%.1f copied=%.1f shown=%.1f ms after capture",
+                 msSince(pendingFrame.queuedAt), msSince(frameWorkStartedAt),
+                 msSince(tCopyDone), msSince(State::Clock::now()));
+            // Framegen reads the same image on another device next.
+            g.vk.fn.vkQueueWaitIdle(g.vk.computeQueue);
+        }
         if (runFramegen) {
             // No semaphores in this minimal path — synchronous via queue idle.
             std::vector<int> outSems;  // empty
@@ -2011,11 +2031,6 @@ void workerThread() {
             const bool haveCaptureDelta =
                 havePrevCaptureTimestamp &&
                 pendingFrame.captureTimestampNs > prevCaptureTimestampNs;
-            // First change after a still picture: show it at once. Pacing it would
-            // delay it by half of the (meaningless) gap since the previous change,
-            // and feeding that gap to the EMA would slow down later frames too.
-            const bool firstAfterIdle = haveCaptureDelta &&
-                pendingFrame.captureTimestampNs - prevCaptureTimestampNs > kIdleGapNs;
             if (firstAfterIdle) suppressGeneratedFrames = true;
             if (!firstAfterIdle && (haveShizukuCadence || haveCaptureDelta)) {
                 // Hard floor (125 Hz) and absolute ceiling (1 Hz). The ceiling
@@ -2119,13 +2134,13 @@ void workerThread() {
 
             if (suppressGeneratedFrames) {
                 // Also taken for the first change after a still picture (see
-                // firstAfterIdle above), which has nothing to interpolate.
+                // firstAfterIdle above), which is already on screen by now.
                 //
                 // Very large inter-frame changes make LSFG's occlusion/flow mask
                 // unreliable, most visibly on third-person characters during
                 // quick camera pans. Advance framegen to keep its internal frame
                 // index synchronized, but anchor this pair on the real capture.
-                timedBlit(g.inSlot[newSlot]);
+                if (!realFrameShown) timedBlit(g.inSlot[newSlot]);
             } else if (!g.outputs.empty() && captureInterval != State::Clock::duration::zero()) {
                 // Pacing strategy differs by regime:
                 //
