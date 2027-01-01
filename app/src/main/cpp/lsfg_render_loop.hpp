@@ -92,12 +92,13 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg);
 // Pass nullptr to detach.
 void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h);
 
-// Push a capture frame. The render loop acquires a reference to `ahb`
+// Push a capture frame. Returns false if it repeats the previous one (and was
+// dropped). The render loop acquires a reference to `ahb`
 // (so it stays valid past the caller's Image.close()) and processes it
 // asynchronously. `timestampNs` should come from Image.getTimestamp() when
 // available so output pacing can follow the real capture cadence.
 // Safe to call from any thread.
-void pushFrame(AHardwareBuffer *ahb, int64_t timestampNs);
+bool pushFrame(AHardwareBuffer *ahb, int64_t timestampNs);
 
 // Shut down everything. Idempotent.
 void shutdownRenderLoop();

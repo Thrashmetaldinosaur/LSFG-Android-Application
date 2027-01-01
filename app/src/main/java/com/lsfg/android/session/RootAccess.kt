@@ -27,6 +27,11 @@ object RootAccess {
         return parseTopPackage(out)
     }
 
+    /** Closes the quick settings panel, if root is already there. Apps can't otherwise. */
+    fun closeQuickSettings() {
+        if (Shell.getCachedShell()?.isRoot == true) Shell.cmd("cmd statusbar collapse").submit()
+    }
+
     internal fun parseTopPackage(lines: List<String>): String? =
         lines.firstNotNullOfOrNull { TOP_ACTIVITY.find(it)?.groupValues?.get(1) }
 }

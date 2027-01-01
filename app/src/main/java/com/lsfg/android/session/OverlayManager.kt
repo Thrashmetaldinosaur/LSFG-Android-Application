@@ -12,6 +12,8 @@ import android.view.Choreographer
 import android.view.Gravity
 import android.view.Surface
 import android.view.SurfaceControl
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
@@ -23,10 +25,11 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.VsyncRefreshOverride
 
 /**
- * Full-screen overlay that hosts a [TextureView] for the mirrored / LSFG-processed
- * frames.
+ * Full-screen overlay for the mirrored / LSFG-processed frames. It hosts a
+ * [SurfaceView] for root and Shizuku capture (faster, see [createSurfaceView]),
+ * unless the trusted overlay is on, and a [TextureView] otherwise.
  *
- * **Why TextureView instead of SurfaceView**: a SurfaceView creates a child BLAST
+ * **Why not always a SurfaceView**: a SurfaceView creates a child BLAST
  * SurfaceControl that lives outside the parent window's surface hierarchy. On strict
  * AOSP builds (e.g. Rockchip Orange Pi 5 Ultra, Android 13) InputDispatcher's
  * BLOCK_UNTRUSTED_TOUCHES filter evaluates that BLAST surface independently, sees
@@ -50,7 +53,11 @@ import com.lsfg.android.prefs.VsyncRefreshOverride
  * Surface dimensions match the VirtualDisplay dimensions exactly — no scaling,
  * no letter-boxing, no off-screen positioning.
  */
-class OverlayManager(private val ctx: Context) {
+class OverlayManager(
+    private val ctx: Context,
+    /** See [createSurfaceView]. */
+    private val directToDisplay: Boolean = false,
+) {
 
     private var root: FrameLayout? = null
     private var textureView: TextureView? = null
@@ -208,78 +215,8 @@ class OverlayManager(private val ctx: Context) {
         // before the first frame arrives so the loading status text remains
         // visible against the underlying app instead of a black slab.
         val layout = FrameLayout(ctx)
-        val tex = TextureView(ctx)
-        // Must be false: isOpaque=true signals the hardware composer that the
-        // layer is always opaque, causing HWC to skip compositing underlying
-        // layers (the game) for VirtualDisplay/MediaProjection output.  With
-        // opaque=true, even an alpha=0 cleared surface appears as opaque black
-        // in the capture feed, seeding the dark feedback loop.  false lets the
-        // compositor see through transparent pixels to the game content.
-        tex.isOpaque = false
-        tex.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                // Re-apply skip-screenshot now that the window's SurfaceControl is
-                // guaranteed to have a valid native handle. The call in show() fires
-                // immediately after wm.addView(), where isAttachedToWindow is already
-                // true (ViewRootImpl.setView dispatches attachment synchronously) but
-                // the SurfaceControl native handle is only assigned later during
-                // relayoutWindow() — which completes before the first onSurfaceTextureAvailable.
-                installSkipScreenshot(layout)
-
-                // Pin the producer-side buffer size to the physical screen so the
-                // VirtualDisplay's frames don't get scaled by the consumer.
-                st.setDefaultBufferSize(screenW, screenH)
-                val s = Surface(st)
-                producerSurface = s
-                syncOverlayGeometry()
-                requestMaxRefreshRate(s)
-                Log.i(TAG, "TextureView surface available ${width}x${height} valid=${s.isValid} hwAccel=${tex.isHardwareAccelerated}")
-                if (s.isValid) {
-                    surfaceReadyListener?.invoke(s, overlayWidth, overlayHeight)
-                }
-                // Drive TextureView redraws explicitly via Choreographer. On some
-                // devices (MediaTek/Mali) the TextureView-internal onFrameAvailable
-                // → scheduleTraversals path silently stops after the first buffer,
-                // leaving the overlay frozen on frame 1. Calling invalidate() on
-                // every VSYNC ensures updateTexImage() is called whenever a new
-                // buffer is available, regardless of the internal mechanism.
-                surfaceTextureUpdateCount = 0
-                startFrameLoop(tex)
-            }
-
-            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                st.setDefaultBufferSize(screenW, screenH)
-                val s = producerSurface
-                syncOverlayGeometry()
-                if (s != null) {
-                    requestMaxRefreshRate(s)
-                    Log.i(TAG, "TextureView size changed ${width}x${height}")
-                    if (s.isValid) {
-                        surfaceReadyListener?.invoke(s, overlayWidth, overlayHeight)
-                    }
-                }
-            }
-
-            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                Log.i(TAG, "TextureView surface destroyed")
-                stopFrameLoop()
-                surfaceLostListener?.invoke()
-                runCatching { producerSurface?.release() }
-                producerSurface = null
-                // Returning true tells TextureView it can release the SurfaceTexture
-                // immediately; we have no off-thread producer holding a reference
-                // beyond the native render loop, which has already been notified
-                // via surfaceLostListener and detaches before this returns.
-                return true
-            }
-
-            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-                val n = ++surfaceTextureUpdateCount
-                if (n <= 30 || n % 60 == 0) {
-                    Log.d(TAG, "onSurfaceTextureUpdated #$n")
-                }
-            }
-        }
+        // A SurfaceView would undo the touch passthrough of a trusted overlay (see class doc).
+        val video: View = if (directToDisplay && !useTrusted) createSurfaceView() else createTextureView(layout, screenW, screenH)
         val fps = TextView(ctx).apply {
             text = ""
             setTextColor(Color.WHITE)
@@ -289,7 +226,7 @@ class OverlayManager(private val ctx: Context) {
             visibility = View.GONE
         }
         layout.addView(
-            tex,
+            video,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -404,7 +341,110 @@ class OverlayManager(private val ctx: Context) {
         benchmarkPanel = benchPanel
         benchmarkLabel = benchLabel
         benchmarkBar = benchBar
-        textureView = tex
+        textureView = video as? TextureView
+    }
+
+    /**
+     * The frames go straight to the display as their own layer. With a TextureView
+     * the app's UI thread draws every frame into the window again on the GPU first,
+     * which costs a full screen pass per frame, adds delay, and ignores the time at
+     * which a frame asks to be shown.
+     *
+     * Only for captures that pick out the target app: the separate layer does not
+     * reliably inherit the exclusion from MediaProjection.
+     */
+    private fun createSurfaceView(): View = SurfaceView(ctx).apply {
+        holder.setFormat(PixelFormat.TRANSLUCENT) // see-through until the first frame
+        holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                requestMaxRefreshRate(holder.surface)
+                Log.i(TAG, "SurfaceView surface ready ${width}x${height} valid=${holder.surface.isValid}")
+                if (holder.surface.isValid) surfaceReadyListener?.invoke(holder.surface, width, height)
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                Log.i(TAG, "SurfaceView surface destroyed")
+                surfaceLostListener?.invoke()
+            }
+        })
+    }
+
+    private fun createTextureView(layout: View, screenW: Int, screenH: Int): View {
+        val tex = TextureView(ctx)
+        // Must be false: isOpaque=true signals the hardware composer that the
+        // layer is always opaque, causing HWC to skip compositing underlying
+        // layers (the game) for VirtualDisplay/MediaProjection output.  With
+        // opaque=true, even an alpha=0 cleared surface appears as opaque black
+        // in the capture feed, seeding the dark feedback loop.  false lets the
+        // compositor see through transparent pixels to the game content.
+        tex.isOpaque = false
+        tex.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                // Re-apply skip-screenshot now that the window's SurfaceControl is
+                // guaranteed to have a valid native handle. The call in show() fires
+                // immediately after wm.addView(), where isAttachedToWindow is already
+                // true (ViewRootImpl.setView dispatches attachment synchronously) but
+                // the SurfaceControl native handle is only assigned later during
+                // relayoutWindow() — which completes before the first onSurfaceTextureAvailable.
+                installSkipScreenshot(layout)
+
+                // Pin the producer-side buffer size to the physical screen so the
+                // VirtualDisplay's frames don't get scaled by the consumer.
+                st.setDefaultBufferSize(screenW, screenH)
+                val s = Surface(st)
+                producerSurface = s
+                syncOverlayGeometry()
+                requestMaxRefreshRate(s)
+                Log.i(TAG, "TextureView surface available ${width}x${height} valid=${s.isValid} hwAccel=${tex.isHardwareAccelerated}")
+                if (s.isValid) {
+                    surfaceReadyListener?.invoke(s, overlayWidth, overlayHeight)
+                }
+                // Drive TextureView redraws explicitly via Choreographer. On some
+                // devices (MediaTek/Mali) the TextureView-internal onFrameAvailable
+                // → scheduleTraversals path silently stops after the first buffer,
+                // leaving the overlay frozen on frame 1. Calling invalidate() on
+                // every VSYNC ensures updateTexImage() is called whenever a new
+                // buffer is available, regardless of the internal mechanism.
+                surfaceTextureUpdateCount = 0
+                startFrameLoop(tex)
+            }
+
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                st.setDefaultBufferSize(screenW, screenH)
+                val s = producerSurface
+                syncOverlayGeometry()
+                if (s != null) {
+                    requestMaxRefreshRate(s)
+                    Log.i(TAG, "TextureView size changed ${width}x${height}")
+                    if (s.isValid) {
+                        surfaceReadyListener?.invoke(s, overlayWidth, overlayHeight)
+                    }
+                }
+            }
+
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                Log.i(TAG, "TextureView surface destroyed")
+                stopFrameLoop()
+                surfaceLostListener?.invoke()
+                runCatching { producerSurface?.release() }
+                producerSurface = null
+                // Returning true tells TextureView it can release the SurfaceTexture
+                // immediately; we have no off-thread producer holding a reference
+                // beyond the native render loop, which has already been notified
+                // via surfaceLostListener and detaches before this returns.
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+                val n = ++surfaceTextureUpdateCount
+                if (n <= 30 || n % 60 == 0) {
+                    Log.d(TAG, "onSurfaceTextureUpdated #$n")
+                }
+            }
+        }
+        return tex
     }
 
     /**

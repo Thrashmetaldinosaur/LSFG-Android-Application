@@ -123,7 +123,8 @@ object NativeBridge {
      * The native side acquires its own reference, so the caller may close the source
      * Image/HardwareBuffer immediately after this returns.
      */
-    external fun pushFrame(hardwareBuffer: HardwareBuffer, timestampNs: Long)
+    /** Returns false if the frame repeats the previous one and was dropped. */
+    external fun pushFrame(hardwareBuffer: HardwareBuffer, timestampNs: Long): Boolean
 
     /**
      * Atomic counter of frames produced by framegen since the last initContext.

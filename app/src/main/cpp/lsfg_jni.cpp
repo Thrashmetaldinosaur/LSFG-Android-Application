@@ -178,12 +178,12 @@ Java_com_lsfg_android_session_NativeBridge_setOutputSurface(
     }
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_lsfg_android_session_NativeBridge_pushFrame(
         JNIEnv *env, jobject /*thiz*/, jobject hardwareBuffer, jlong timestampNs) {
-    if (hardwareBuffer == nullptr) return;
+    if (hardwareBuffer == nullptr) return JNI_FALSE;
     AHardwareBuffer *ahb = AHardwareBuffer_fromHardwareBuffer(env, hardwareBuffer);
-    lsfg_android::pushFrame(ahb, static_cast<int64_t>(timestampNs));
+    return lsfg_android::pushFrame(ahb, static_cast<int64_t>(timestampNs)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jlong JNICALL

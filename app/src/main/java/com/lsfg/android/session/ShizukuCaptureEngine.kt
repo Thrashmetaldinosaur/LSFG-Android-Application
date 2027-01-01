@@ -262,15 +262,14 @@ class ShizukuCaptureEngine(
             .tag("lsfg_capture")
 
     private val frameCallback = object : IShizukuFrameCallback.Stub() {
-        override fun onFrame(buffer: HardwareBuffer, timestampNs: Long) {
+        override fun onFrame(buffer: HardwareBuffer, timestampNs: Long): Boolean {
             fpsFrameCount++
             graphFrameCount++
             try {
-                if (!metricsOnly) {
-                    NativeBridge.pushFrame(buffer, timestampNs)
-                }
+                return metricsOnly || NativeBridge.pushFrame(buffer, timestampNs)
             } catch (t: Throwable) {
                 LsfgLog.w(TAG, "pushFrame from Shizuku failed", t)
+                return true
             } finally {
                 runCatching { buffer.close() }
             }

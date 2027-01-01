@@ -101,8 +101,8 @@ object AutoOverlayController {
     private fun onActivateRequested(ctx: Context) {
         val target = lastForegroundPkg ?: return
         hideDot()
-        val intent = ProjectionRequestActivity.buildIntent(ctx, target)
-        ctx.startActivity(intent)
+        if (LsfgForegroundService.startWithoutPrompt(ctx, target, LsfgPreferences(ctx).load())) return
+        ctx.startActivity(ProjectionRequestActivity.buildIntent(ctx, target))
     }
 
     private fun onDisableForApp(ctx: Context) {

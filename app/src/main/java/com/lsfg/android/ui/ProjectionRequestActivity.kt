@@ -11,7 +11,6 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.lsfg.android.R
-import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.session.LsfgForegroundService
 
@@ -43,37 +42,15 @@ class ProjectionRequestActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
-        if (targetPackage == null) {
+        val pkg = intent.getStringExtra(EXTRA_TARGET_PACKAGE)
+        targetPackage = pkg
+        if (pkg == null) {
             Log.w(TAG, "No target package provided — finishing")
             finish()
             return
         }
         val prefs = LsfgPreferences(this).load()
-        if (prefs.captureSource == CaptureSource.SHIZUKU) {
-            val intent = LsfgForegroundService.buildShizukuStartIntent(
-                ctx = this,
-                targetPackage = targetPackage,
-                fpsCounter = prefs.fpsCounterEnabled,
-            )
-            ContextCompat.startForegroundService(
-                this,
-                intent.putExtra(LsfgForegroundService.EXTRA_TARGET_RUNNING, true),
-            )
-            finish()
-            return
-        }
-        if (prefs.captureSource == CaptureSource.ROOT) {
-            // Root capture needs no MediaProjection consent either.
-            val intent = LsfgForegroundService.buildRootStartIntent(
-                ctx = this,
-                targetPackage = targetPackage,
-                fpsCounter = prefs.fpsCounterEnabled,
-            )
-            ContextCompat.startForegroundService(
-                this,
-                intent.putExtra(LsfgForegroundService.EXTRA_TARGET_RUNNING, true),
-            )
+        if (LsfgForegroundService.startWithoutPrompt(this, pkg, prefs)) {
             finish()
             return
         }

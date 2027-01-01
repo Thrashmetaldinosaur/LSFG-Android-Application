@@ -285,7 +285,7 @@ class LsfgForegroundService : Service() {
             null
         }
 
-        val ov = OverlayManager(this)
+        val ov = OverlayManager(this, directToDisplay = isPrivilegedCapture)
         overlay = ov
         targetPkgPending = targetPkg
         sessionTarget = targetPkg
@@ -1078,6 +1078,32 @@ class LsfgForegroundService : Service() {
             .putExtra(EXTRA_TARGET_PACKAGE, targetPackage)
             .putExtra(EXTRA_FPS_COUNTER, fpsCounter)
             .putExtra(EXTRA_CAPTURE_SOURCE, captureSource.prefValue)
+
+        /**
+         * Starts a session over a game that is already running, for the capture
+         * sources that need no consent dialog. Returns false if one is needed.
+         *
+         * Do not go through an activity for these: even an invisible one pauses the
+         * game and resumes it right away, which can leave it frozen (seen with
+         * RetroArch's Vulkan driver).
+         */
+        fun startWithoutPrompt(
+            ctx: Context,
+            targetPackage: String,
+            prefs: com.lsfg.android.prefs.LsfgConfig,
+        ): Boolean {
+            val intent = when (prefs.captureSource) {
+                CaptureSource.ROOT -> buildRootStartIntent(
+                    ctx = ctx, targetPackage = targetPackage, fpsCounter = prefs.fpsCounterEnabled)
+                CaptureSource.SHIZUKU -> buildShizukuStartIntent(
+                    ctx = ctx, targetPackage = targetPackage, fpsCounter = prefs.fpsCounterEnabled)
+                else -> return false
+            }
+            return runCatching {
+                androidx.core.content.ContextCompat.startForegroundService(
+                    ctx, intent.putExtra(EXTRA_TARGET_RUNNING, true))
+            }.onFailure { LsfgLog.w(TAG, "startForegroundService refused", it) }.isSuccess
+        }
 
         fun buildShizukuStartIntent(
             ctx: Context,

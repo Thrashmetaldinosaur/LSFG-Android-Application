@@ -92,6 +92,10 @@ struct VulkanSession {
     // lazily in setOutputSurface() once we have the ANativeWindow.
     bool hasSwapchain = false;
 
+    // Whether VK_GOOGLE_display_timing is enabled: presents can carry the time at
+    // which they should appear.
+    bool hasDisplayTiming = false;
+
     bool initialized() const { return device != VK_NULL_HANDLE; }
 };
 

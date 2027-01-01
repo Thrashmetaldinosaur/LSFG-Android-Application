@@ -64,6 +64,12 @@ class LsfgTileService : TileService() {
     )?.activityInfo?.packageName
 
     private fun startFor(target: String?) {
+        if (target != null &&
+            LsfgForegroundService.startWithoutPrompt(this, target, LsfgPreferences(this).load())
+        ) {
+            RootAccess.closeQuickSettings()
+            return
+        }
         openAndCollapse(
             if (target != null) {
                 ProjectionRequestActivity.buildIntent(this, target)

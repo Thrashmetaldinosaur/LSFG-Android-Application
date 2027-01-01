@@ -252,13 +252,14 @@ class RootCaptureEngine(private val ctx: Context) {
     }
 
     private val frameCallback = object : IShizukuFrameCallback.Stub() {
-        override fun onFrame(buffer: HardwareBuffer, timestampNs: Long) {
+        override fun onFrame(buffer: HardwareBuffer, timestampNs: Long): Boolean {
             fpsFrameCount++
             graphFrameCount++
             try {
-                if (!metricsOnly) NativeBridge.pushFrame(buffer, timestampNs)
+                return metricsOnly || NativeBridge.pushFrame(buffer, timestampNs)
             } catch (t: Throwable) {
                 LsfgLog.w(TAG, "pushFrame from root failed", t)
+                return true
             } finally {
                 runCatching { buffer.close() }
             }
