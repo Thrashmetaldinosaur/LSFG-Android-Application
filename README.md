@@ -24,8 +24,9 @@ generated frames into a system overlay sitting on top of the target game.
   `TYPE_ACCESSIBILITY_OVERLAY` when the user enables `LsfgAccessibilityService`.
   The accessibility-overlay path is the recommended opt-in for OEMs with
   strict untrusted-touch filters or aggressive background killers.
-- **TextureView output** with a Vulkan swapchain composition path on top of
-  the CPU-blit fallback.
+- **SurfaceControl output** that hands frames to the display right behind the
+  frame generation work. A Vulkan swapchain path and a CPU-blit path are the
+  fallbacks.
 - **Touch passthrough at full opacity** via an empty `TOUCHABLE_INSETS_REGION`
   rather than `FLAG_NOT_TOUCHABLE` (which AOSP would clamp to 0.8 alpha).
 - **Rotation- and immersive-mode-aware** overlay placement and re-layout.

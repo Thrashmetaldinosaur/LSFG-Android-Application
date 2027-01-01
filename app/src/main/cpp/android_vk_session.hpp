@@ -99,6 +99,11 @@ struct VulkanSession {
     bool initialized() const { return device != VK_NULL_HANDLE; }
 };
 
+// Create and destroy the command pool and the ring below. create_session() and
+// destroy_session() do this for their own device.
+bool createCommandRing(VulkanSession &vk);
+void destroyCommandRing(VulkanSession &vk);
+
 // Acquire a command buffer + fence from the ring. Blocks (via vkWaitForFences)
 // until the slot's previous submission is retired, then resets both so the
 // caller can record fresh commands. Returns true on success.
@@ -114,7 +119,9 @@ bool acquireCommandRing(VulkanSession &vk, VkCommandBuffer &outCb, VkFence &outF
 // Submit `cb` on the compute queue, signalling `fence` when it retires.
 // Does NOT wait. Use waitCommandRing(fence) when the caller actually needs
 // the GPU to be done.
-bool submitCommandRing(VulkanSession &vk, VkCommandBuffer cb, VkFence fence);
+// `signal` is an optional semaphore to signal as well.
+bool submitCommandRing(VulkanSession &vk, VkCommandBuffer cb, VkFence fence,
+                       VkSemaphore signal = VK_NULL_HANDLE);
 
 // Block until `fence` signals. Returns true if the wait succeeded (or the
 // fence was never armed). Marks the fence as "pending reset" so the next

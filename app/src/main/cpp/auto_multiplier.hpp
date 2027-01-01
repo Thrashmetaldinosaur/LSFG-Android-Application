@@ -34,30 +34,38 @@ public:
         last_ = captureNs;
     }
 
-    // 0 until there are enough frames.
+    // 0 until there are enough frames. A gap of two frames counts as two: the game
+    // skipped one, and its rhythm goes on as before.
     int64_t intervalNs() const {
         if (count_ <= kMinimum) return 0;
-        const size_t n = std::min(count_, kWindow);
-        int64_t sum = 0;
-        // Slot 0 holds no interval until the window wrapped.
-        const size_t first = count_ > kWindow ? 0 : 1;
-        for (size_t i = first; i < n; ++i) sum += intervals_[i];
-        return sum / static_cast<int64_t>(n - first);
+        const double typical = static_cast<double>(trimmedMean());
+        int64_t sum = 0, frames = 0;
+        for (size_t i = first(); i < filled(); ++i) {
+            sum += intervals_[i];
+            // Above 1.75 and not 1.5: 60 fps on 120 Hz gives 3 + 1 refreshes for a late frame.
+            frames += std::max<int64_t>(1, static_cast<int64_t>(intervals_[i] / typical + 0.25));
+        }
+        return sum / frames;
     }
 
-    // The same without the shortest and longest sixth: a game that repeats a
-    // picture now and then has not become slower. 0 until there are enough frames.
-    int64_t typicalNs() const {
-        if (count_ <= kWindow) return 0;
-        auto sorted = intervals_;
-        std::sort(sorted.begin(), sorted.end());
-        constexpr size_t kTrim = kWindow / 6;
-        int64_t sum = 0;
-        for (size_t i = kTrim; i < kWindow - kTrim; ++i) sum += sorted[i];
-        return sum / static_cast<int64_t>(kWindow - 2 * kTrim);
-    }
+    // Without the shortest and longest sixth: a game that repeats a picture now and
+    // then has not become slower. 0 until there are enough frames.
+    int64_t typicalNs() const { return count_ <= kWindow ? 0 : trimmedMean(); }
 
 private:
+    size_t filled() const { return std::min(count_, kWindow); }
+    // Slot 0 holds no interval until the window wrapped.
+    size_t first() const { return count_ > kWindow ? 0 : 1; }
+
+    int64_t trimmedMean() const {
+        auto sorted = intervals_;
+        const size_t n = filled() - first();
+        std::sort(sorted.begin() + static_cast<long>(first()), sorted.begin() + static_cast<long>(filled()));
+        int64_t sum = 0;
+        for (size_t i = n / 6; i < n - n / 6; ++i) sum += sorted[first() + i];
+        return std::max<int64_t>(1, sum / static_cast<int64_t>(n - 2 * (n / 6)));
+    }
+
     static constexpr size_t kWindow = 24;
     static constexpr size_t kMinimum = 8;
     std::array<int64_t, kWindow> intervals_{};

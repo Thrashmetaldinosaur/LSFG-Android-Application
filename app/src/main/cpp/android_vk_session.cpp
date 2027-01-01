@@ -383,6 +383,16 @@ int create_session(VulkanSession &out) {
 
     out.fn.vkGetDeviceQueue(out.device, out.computeFamilyIdx, 0, &out.computeQueue);
 
+    if (!createCommandRing(out)) return kSessionDeviceCreateFailed;
+
+    LOGI("Vulkan session ready (compute family=%u, %zu extensions, robustness2=%s, swapchain=%s)",
+         out.computeFamilyIdx, enabledExts.size(),
+         out.hasRobustness2 ? "yes" : "no",
+         out.hasSwapchain ? "yes" : "no");
+    return kOk;
+}
+
+bool createCommandRing(VulkanSession &out) {
     const VkCommandPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
@@ -390,7 +400,7 @@ int create_session(VulkanSession &out) {
     };
     if (out.fn.vkCreateCommandPool(out.device, &poolInfo, nullptr, &out.commandPool) != VK_SUCCESS) {
         LOGE("vkCreateCommandPool failed");
-        return kSessionDeviceCreateFailed;
+        return false;
     }
 
     // Pre-allocate the ring. A single vkAllocateCommandBuffers for all N slots
@@ -406,7 +416,7 @@ int create_session(VulkanSession &out) {
     if (out.fn.vkAllocateCommandBuffers(out.device, &cbai,
             out.ringCommandBuffers.data()) != VK_SUCCESS) {
         LOGE("vkAllocateCommandBuffers(ring) failed");
-        return kSessionDeviceCreateFailed;
+        return false;
     }
     for (uint32_t i = 0; i < kCommandRingSize; ++i) {
         const VkFenceCreateInfo fi{
@@ -415,17 +425,12 @@ int create_session(VulkanSession &out) {
         };
         if (out.fn.vkCreateFence(out.device, &fi, nullptr, &out.ringFences[i]) != VK_SUCCESS) {
             LOGE("vkCreateFence(ring %u) failed", i);
-            return kSessionDeviceCreateFailed;
+            return false;
         }
         out.ringFenceArmed[i] = false;
     }
     out.ringNext = 0;
-
-    LOGI("Vulkan session ready (compute family=%u, %zu extensions, robustness2=%s, swapchain=%s)",
-         out.computeFamilyIdx, enabledExts.size(),
-         out.hasRobustness2 ? "yes" : "no",
-         out.hasSwapchain ? "yes" : "no");
-    return kOk;
+    return true;
 }
 
 bool acquireCommandRing(VulkanSession &vk, VkCommandBuffer &outCb, VkFence &outFence) {
@@ -471,12 +476,15 @@ bool acquireCommandRing(VulkanSession &vk, VkCommandBuffer &outCb, VkFence &outF
     return true;
 }
 
-bool submitCommandRing(VulkanSession &vk, VkCommandBuffer cb, VkFence fence) {
+bool submitCommandRing(VulkanSession &vk, VkCommandBuffer cb, VkFence fence,
+                       VkSemaphore signal) {
     if (vk.device == VK_NULL_HANDLE || cb == VK_NULL_HANDLE) return false;
     const VkSubmitInfo si{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers = &cb,
+        .signalSemaphoreCount = signal != VK_NULL_HANDLE ? 1u : 0u,
+        .pSignalSemaphores = &signal,
     };
     const VkResult r = vk.fn.vkQueueSubmit(vk.computeQueue, 1, &si, fence);
     if (r != VK_SUCCESS) {
@@ -517,32 +525,36 @@ bool waitCommandRing(VulkanSession &vk, VkFence fence) {
     return true;
 }
 
+void destroyCommandRing(VulkanSession &s) {
+    // Drain any in-flight ring work before freeing fences. Safe even if
+    // no CBs were ever submitted: unarmed fences aren't waited on.
+    if (s.fn.vkWaitForFences != nullptr) {
+        for (uint32_t i = 0; i < kCommandRingSize; ++i) {
+            if (s.ringFences[i] != VK_NULL_HANDLE && s.ringFenceArmed[i]) {
+                s.fn.vkWaitForFences(s.device, 1, &s.ringFences[i],
+                                     VK_TRUE, 500ULL * 1'000'000ULL);
+                s.ringFenceArmed[i] = false;
+            }
+        }
+    }
+    if (s.fn.vkDestroyFence != nullptr) {
+        for (uint32_t i = 0; i < kCommandRingSize; ++i) {
+            if (s.ringFences[i] != VK_NULL_HANDLE) {
+                s.fn.vkDestroyFence(s.device, s.ringFences[i], nullptr);
+                s.ringFences[i] = VK_NULL_HANDLE;
+            }
+            s.ringCommandBuffers[i] = VK_NULL_HANDLE; // owned by the pool
+        }
+    }
+    if (s.commandPool != VK_NULL_HANDLE && s.fn.vkDestroyCommandPool != nullptr) {
+        s.fn.vkDestroyCommandPool(s.device, s.commandPool, nullptr);
+        s.commandPool = VK_NULL_HANDLE;
+    }
+}
+
 void destroy_session(VulkanSession &s) {
     if (s.device != VK_NULL_HANDLE) {
-        // Drain any in-flight ring work before freeing fences. Safe even if
-        // no CBs were ever submitted: unarmed fences aren't waited on.
-        if (s.fn.vkWaitForFences != nullptr) {
-            for (uint32_t i = 0; i < kCommandRingSize; ++i) {
-                if (s.ringFences[i] != VK_NULL_HANDLE && s.ringFenceArmed[i]) {
-                    s.fn.vkWaitForFences(s.device, 1, &s.ringFences[i],
-                                         VK_TRUE, 500ULL * 1'000'000ULL);
-                    s.ringFenceArmed[i] = false;
-                }
-            }
-        }
-        if (s.fn.vkDestroyFence != nullptr) {
-            for (uint32_t i = 0; i < kCommandRingSize; ++i) {
-                if (s.ringFences[i] != VK_NULL_HANDLE) {
-                    s.fn.vkDestroyFence(s.device, s.ringFences[i], nullptr);
-                    s.ringFences[i] = VK_NULL_HANDLE;
-                }
-                s.ringCommandBuffers[i] = VK_NULL_HANDLE; // owned by the pool
-            }
-        }
-        if (s.commandPool != VK_NULL_HANDLE && s.fn.vkDestroyCommandPool != nullptr) {
-            s.fn.vkDestroyCommandPool(s.device, s.commandPool, nullptr);
-            s.commandPool = VK_NULL_HANDLE;
-        }
+        destroyCommandRing(s);
         if (s.fn.vkDeviceWaitIdle != nullptr) s.fn.vkDeviceWaitIdle(s.device);
         if (s.fn.vkDestroyDevice != nullptr) {
             s.fn.vkDestroyDevice(s.device, nullptr);

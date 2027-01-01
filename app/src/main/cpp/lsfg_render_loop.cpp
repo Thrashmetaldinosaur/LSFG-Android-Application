@@ -2,6 +2,8 @@
 #include "frame_hash.hpp"
 #include "auto_multiplier.hpp"
 #include "present_scheduler.hpp"
+#include "device_hook.hpp"
+#include "direct_presenter.hpp"
 #include "android_vk_session.hpp"
 #include "android_vk_probe.hpp"
 #include "ahb_image_bridge.hpp"
@@ -307,7 +309,18 @@ struct State {
     std::atomic<int64_t> vsyncSlackNs{2'000'000};    // default 2 ms
     std::atomic<int> queueDepth{4};
 
-    // Timed presenting (VK_GOOGLE_display_timing). Worker thread only.
+    // Preferred way to the screen, see direct_presenter.hpp. Needs g.mu.
+    DirectPresenter direct{};
+    bool directFailed = false;      // not possible on this window
+    int directMisses = 0;           // frames in a row that could not be shown
+    bool directFromFramegen = false; // worker only: the next copy follows framegen's work
+    CreatedDevice framegenDevice{};
+    // For the profile log: frames on screen, and how often one refresh or more had none.
+    int64_t lastShownNs = 0;
+    uint32_t shownFrames = 0;
+    uint32_t shownHoles = 0;
+
+    // Timed presenting (direct or VK_GOOGLE_display_timing). Worker thread only.
     PresentScheduler scheduler{};
     struct TimedPresent {
         uint32_t id = 0;
@@ -784,6 +797,25 @@ bool createSwapchain() {
     LOGI("Swapchain ready: %ux%u fmt=%d images=%u mode=FIFO",
          extent.width, extent.height, (int)chosen.format, realCount);
     return true;
+}
+
+// Same as updatePresentTimings(), for the direct presenter.
+void updateDirectTimings() {
+    g.scheduler.setPeriod(g.vsyncPeriodNs.load(std::memory_order_relaxed));
+    g.direct.takeTimings([](const DirectPresenter::Timing &t) {
+        g.scheduler.onShown(t.shownNs);
+        const int64_t period = g.scheduler.period();
+        if (period <= 0) return;
+        if (g.lastShownNs > 0) {
+            ++g.shownFrames;
+            if (t.shownNs - g.lastShownNs > period * 3 / 2) ++g.shownHoles;
+        }
+        g.lastShownNs = t.shownNs;
+        if (t.contentNs <= 0 || t.readyNs <= 0) return;
+        constexpr int64_t kSafetyNs = 1'000'000;
+        const int64_t spare = t.latchNs - t.readyNs - kSafetyNs;
+        g.scheduler.onEarliest(t.contentNs, t.shownNs - (spare > 0 ? spare / period * period : 0));
+    });
 }
 
 // Blit `src` AHB-backed VkImage to the next swapchain image and present.
@@ -1482,6 +1514,7 @@ bool initFramegen(const char *cacheDir) {
             LSFG_3_1::initialize(g.vk.deviceUuid, g.hdr, g.flowScale,
                                  static_cast<uint64_t>(g.multiplier), loader);
         }
+        g.framegenDevice = lastCreatedDevice();
         return true;
     } catch (const std::exception &e) {
         LOGE("LSFG_3_1::initialize threw: %s — likely missing extension or shader. Continuing in capture-only mode.", e.what());
@@ -1557,7 +1590,48 @@ void rebuildFramegen() {
     g.rebuild.store(State::Rebuild::Done, std::memory_order_release);
 }
 
-// Output blit. Has two paths:
+void waitForFramegen() {
+    if (g.performanceMode) LSFG_3_1P::waitIdle();
+    else                   LSFG_3_1::waitIdle();
+}
+
+// Filters write their result with our own device or the CPU, after framegen is done.
+bool directWanted() {
+    return !g.directFailed && !g.hdr && !g.npuPostProcessing && !g.cpuPostProcessing &&
+           !gpuWantsPostLsfg() && g.vsyncPeriodNs.load(std::memory_order_relaxed) > 0;
+}
+
+// Needs g.mu. False when this window or device cannot do it.
+bool startDirect() {
+    if (g.direct.attached()) return true;
+    if (g.directFailed || g.outWindow == nullptr || g.vk.device == VK_NULL_HANDLE) return false;
+    if (g.direct.setOwnDevice(g.vk) &&
+            g.direct.attach(g.outWindow, g.outWidth, g.outHeight)) {
+        g.scheduler.reset();
+        return true;
+    }
+    LOGW("direct presenting unavailable, using a swapchain");
+    g.directFailed = true;
+    return false;
+}
+
+bool directActive() {
+    std::lock_guard<std::mutex> lock(g.mu);
+    return directWanted() && g.direct.attached();
+}
+
+// Framegen's own device, for copies right behind its work. Worker only.
+bool directFollowsFramegen() {
+    std::lock_guard<std::mutex> lock(g.mu);
+    if (!g.direct.attached()) return false;
+    if (g.direct.hasFramegenDevice()) return true;
+    const CreatedDevice d = std::exchange(g.framegenDevice, {});
+    return d.device != VK_NULL_HANDLE && d.device != g.vk.device &&
+           g.direct.setFramegenDevice(d.physical, d.device, d.queueFamily);
+}
+
+// Output blit. Uses the direct presenter when it can (see directWanted). Otherwise it
+// has two paths:
 //
 //  1. GPU fast path (WSI): vkCmdBlitImage from the output AHB's VkImage
 //     straight into the next swapchain image, then vkQueuePresentKHR. Zero
@@ -1603,6 +1677,37 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
     // the time blitOutputToWindow runs the VD has been retargeted to the
     // ImageReader by setLsfgMode and the Surface is free.
     const bool cpuPostActive = g.npuPostProcessing || g.cpuPostProcessing;
+    if (directWanted()) {
+        std::lock_guard<std::mutex> lock(g.mu);
+        if (startDirect()) {
+            const int64_t atNs = std::exchange(g.presentAtNs, 0);
+            const int64_t contentNs = std::exchange(g.presentContentNs, 0);
+            // Half a refresh early, so that exactly the wanted refresh is the first
+            // one this frame qualifies for.
+            if (g.direct.present(out, g.directFromFramegen,
+                    atNs > 0 ? atNs - g.scheduler.period() / 2 : 0, contentNs)) {
+                recordOverlayPost(atNs);
+                g.directMisses = 0;
+            } else if (++g.directMisses >= 30) {
+                LOGW("direct presenting keeps failing, using a swapchain");
+                g.direct.detach();
+                g.directFailed = true;
+                g.scheduler.reset();
+            }
+            updateDirectTimings();
+            return;
+        }
+    } else if (g.direct.attached()) {
+        // A filter was switched on.
+        std::lock_guard<std::mutex> lock(g.mu);
+        g.direct.detach();
+        g.scheduler.reset();
+    }
+    if (g.directFromFramegen) {
+        // The window changed just now. The ways below need the finished frame.
+        waitForFramegen();
+        g.directFromFramegen = false;
+    }
     if (kEnableWsiSwapchain && !cpuPostActive && g.vk.hasSwapchain
             && !g.swap.disabledForSession) {
         std::lock_guard<std::mutex> lock(g.mu);
@@ -2108,13 +2213,14 @@ void workerThread() {
             // output AHB for the blit. Framegen and our session use different
             // VkDevices, so vkDeviceWaitIdle on either is necessary — without
             // an explicit shared semaphore this is the only correct sync.
-            if (!rebuilding) {
-                if (g.performanceMode) LSFG_3_1P::waitIdle();
-                else                   LSFG_3_1::waitIdle();
-            }
+            //
+            // The direct presenter needs no wait: its copies run on framegen's queue,
+            // behind this work. Then we wait after handing them over.
+            g.directFromFramegen = !rebuilding && directWanted() && directFollowsFramegen();
+            if (!rebuilding && !g.directFromFramegen) waitForFramegen();
             const std::span<AhbImage> outputs(g.outputs.data(), static_cast<size_t>(g.multiplier));
             // PROFILE: cross-device sync complete; outputs ready to read.
-            const auto tWaitIdleDone = State::Clock::now();
+            auto tWaitIdleDone = State::Clock::now();
 
             // Note: a previous revision auto-disabled framegen here when the
             // GPU pipeline was slower than the source cadence. Removed by
@@ -2262,8 +2368,8 @@ void workerThread() {
 
             // With timed presenting the display shows each frame at its refresh, so
             // everything is handed over at once and nothing here sleeps.
-            const bool timed = g.vk.hasDisplayTiming &&
-                g.swap.swapchain != VK_NULL_HANDLE &&
+            const bool timed = (g.directFromFramegen || directActive() ||
+                    (g.vk.hasDisplayTiming && g.swap.swapchain != VK_NULL_HANDLE)) &&
                 g.vsyncPeriodNs.load(std::memory_order_relaxed) > 0 &&
                 pendingFrame.captureTimestampNs > 0;
             if (timed && !firstAfterIdle && smoothIntervalNs > 0.0) {
@@ -2277,6 +2383,8 @@ void workerThread() {
                     // No plan yet: as soon as possible, until the first timings are in.
                     const int64_t t = at.empty() ? 0 : at[static_cast<size_t>(i)];
                     if (!at.empty() && t == 0) continue;
+                    // Two at once would share a refresh, and only the second be seen.
+                    if (at.empty() && directActive() && i < generated) continue;
                     g.presentAtNs = t;
                     g.presentContentNs = first ? g.scheduler.contentTime() : 0;
                     first = false;
@@ -2354,6 +2462,13 @@ void workerThread() {
                 timedBlit(g.inSlot[newSlot]);
             }
 
+            if (g.directFromFramegen) {
+                waitForFramegen();
+                g.directFromFramegen = false;
+                tWaitIdleDone = State::Clock::now() -
+                    std::chrono::nanoseconds(blitWorkNsThisFrame);
+            }
+
             if (!suppressGeneratedFrames) {
                 g.generatedFrames.fetch_add(outputs.size(), std::memory_order_relaxed);
             }
@@ -2388,6 +2503,10 @@ void workerThread() {
                          g.multiplier + 1, want, typicalNs / 1e6);
                     g.multiplier = want - 1;
                     g.rebuild.store(State::Rebuild::Running, std::memory_order_relaxed);
+                    {
+                        std::lock_guard<std::mutex> lock(g.mu);
+                        g.direct.dropFramegenDevice();
+                    }
                     g.rebuildThread = std::thread(rebuildFramegen);
                 }
             }
@@ -2399,7 +2518,7 @@ void workerThread() {
                 const double avgLatencyMs  = prof.blitCount > 0 ? (prof.captureToDisplayNs / static_cast<double>(prof.blitCount)) / 1'000'000.0 : 0.0;
                 const uint64_t hits = g.cacheHits.exchange(0, std::memory_order_relaxed);
                 const uint64_t misses = g.cacheMisses.exchange(0, std::memory_order_relaxed);
-                LOGW("frame profile (avg over %u): copy=%.2fms present=%.2fms waitIdle=%.2fms blitWork=%.2fms wallEnd=%.2fms queue=%.2fms latency=%.2fms cache_hits=%llu cache_misses=%llu (mult=%d) dropped=%u target=%.1fms",
+                LOGW("frame profile (avg over %u): copy=%.2fms present=%.2fms waitIdle=%.2fms blitWork=%.2fms wallEnd=%.2fms queue=%.2fms latency=%.2fms cache_hits=%llu cache_misses=%llu (mult=%d) dropped=%u target=%.1fms shown=%u holes=%u",
                      prof.samples,
                      (prof.copyNs / n)     / 1'000'000.0,
                      (prof.presentNs / n)  / 1'000'000.0,
@@ -2410,7 +2529,8 @@ void workerThread() {
                      avgLatencyMs,
                      static_cast<unsigned long long>(hits),
                      static_cast<unsigned long long>(misses),
-                     g.multiplier, prof.dropped, g.scheduler.latency() / 1e6);
+                     g.multiplier, prof.dropped, g.scheduler.latency() / 1e6,
+                     std::exchange(g.shownFrames, 0u), std::exchange(g.shownHoles, 0u));
                 // Publish the closed window so the benchmark JNI getter can
                 // surface segment averages without scraping logcat.
                 g.profileSnapshotCopyNs.store(prof.copyNs, std::memory_order_relaxed);
@@ -2626,6 +2746,9 @@ void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h) {
     // which holds an ANativeWindow reference, and the spec requires the
     // surface outlive the swapchain but be destroyed before the window.
     destroySwapchain();
+    g.direct.detach();
+    g.directFailed = false;
+    g.directMisses = 0;
     if (g.outWindow != nullptr) {
         ANativeWindow_release(g.outWindow);
         g.outWindow = nullptr;
@@ -2648,7 +2771,9 @@ void setOutputSurface(ANativeWindow *win, uint32_t w, uint32_t h) {
         // swapchain would break them because ANativeWindow_lock can't be
         // mixed with Vulkan-side presents on the same surface.
         const bool cpuPostActive = g.npuPostProcessing || g.cpuPostProcessing;
-        if (kEnableWsiSwapchain && !cpuPostActive && g.initialized) {
+        if (directWanted() && g.initialized && startDirect()) {
+            LOGW("Output surface attached %ux%u native=%p path=direct", w, h, static_cast<void *>(win));
+        } else if (kEnableWsiSwapchain && !cpuPostActive && g.initialized) {
             if (createSwapchain()) {
                 LOGW("Output surface attached %ux%u native=%p path=WSI", w, h, static_cast<void *>(win));
             } else {
@@ -2762,6 +2887,9 @@ void shutdownRenderLoop() {
         for (const auto &pendingFrame : g.pending) AHardwareBuffer_release(pendingFrame.ahb);
         g.pending.clear();
 
+        g.direct.detach();
+        g.direct.dropDevices();
+        g.framegenDevice = {};
         destroyFramegen();
 
         for (auto &o : g.outputs) destroyAhbImage(g.vk, o);

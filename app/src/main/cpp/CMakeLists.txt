@@ -78,6 +78,8 @@ add_library(lsfg-android SHARED
     android_shader_loader.cpp
     android_vk_probe.cpp
     android_vk_session.cpp
+    device_hook.cpp
+    direct_presenter.cpp
     ahb_image_bridge.cpp
     gpu_postprocess.cpp
     lsfg_render_loop.cpp
@@ -86,6 +88,9 @@ add_library(lsfg-android SHARED
     cpu_postprocess.cpp
     crash_reporter.cpp
 )
+
+# See device_hook.cpp.
+target_link_options(lsfg-android PRIVATE "-Wl,--wrap=volkLoadInstance")
 
 target_link_libraries(lsfg-android
     PRIVATE
@@ -96,4 +101,5 @@ target_link_libraries(lsfg-android
         ${log-lib}
         ${neuralnetworks-lib}
         android
+        sync
 )

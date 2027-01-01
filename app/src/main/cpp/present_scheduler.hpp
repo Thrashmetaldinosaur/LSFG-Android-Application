@@ -53,8 +53,12 @@ public:
         ++sinceChange_;
         // Changing the latency is itself a visible hitch. Go down only for a whole
         // refresh, and wait longer each time that turned out to be too low.
-        const bool lower = needCount_ >= kWindow && sinceChange_ >= patience_ &&
-                           want <= latency_ - period_ * 9 / 10;
+        // What counts is the refresh this latency leads to: where it lies between two
+        // refreshes depends on the moment it was learned.
+        const int64_t best = ceilToRefresh(contentNs + want - period_ / 4);
+        spare_ = std::min(spare_, roundToRefresh(contentNs + latency_) - best);
+        const bool lower = needCount_ >= kWindow && ++watched_ >= patience_ &&
+                           spare_ >= period_ * 9 / 10;
         const bool raise = want > latency_ + period_ / 4;
         if (latency_ == 0 || raise || lower) {
             // Only a raise soon after going down means that it was too low.
@@ -65,7 +69,13 @@ public:
             sinceChange_ = 0;
             // Put this capture's target exactly on a refresh, as far as
             // possible from the points where rounding would flip.
-            latency_ = ceilToRefresh(contentNs + want - period_ / 4) - contentNs;
+            latency_ = best - contentNs;
+            watched_ = 0;
+            spare_ = INT64_MAX;
+        } else if (watched_ >= patience_) {
+            // Not lower now: look at the next stretch of frames.
+            watched_ = 0;
+            spare_ = INT64_MAX;
         }
     }
 
@@ -136,6 +146,8 @@ private:
     int64_t period_ = 16'666'667;
     int64_t anchor_ = 0;
     int64_t latency_ = 0;
+    int64_t spare_ = INT64_MAX;  // least refresh time to spare since the last change
+    int watched_ = 0;
     int64_t last_ = 0;
     int64_t content_ = 0;
     std::array<int64_t, kWindow> needs_{};
