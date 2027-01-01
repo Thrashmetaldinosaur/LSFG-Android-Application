@@ -11,6 +11,8 @@
 #include "lsfg_3_1.hpp"
 #include "lsfg_3_1p.hpp"
 
+#include <sys/resource.h>
+#include <unistd.h>
 #include <volk.h>
 
 #include <android/log.h>
@@ -1751,6 +1753,10 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
 }
 
 void workerThread() {
+    // Same priority as Android's own display threads: a late wake-up here is a
+    // visibly late frame. Failure is harmless, the thread keeps its default.
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), -8);
+
     int64_t prevCaptureTimestampNs = 0;
     bool havePrevCaptureTimestamp = false;
 

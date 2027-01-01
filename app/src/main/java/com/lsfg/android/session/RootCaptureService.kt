@@ -55,6 +55,8 @@ class RootCaptureService : RootService() {
             periodMs: Long,
             callback: IShizukuFrameCallback,
         ) {
+            // A late capture is a late frame on screen.
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             val capture = runCatching { PrivilegedScreenCapture(width, height, targetUid) }
                 .getOrElse { e ->
                     Log.w(TAG, "Unable to initialize privileged capture", e)
