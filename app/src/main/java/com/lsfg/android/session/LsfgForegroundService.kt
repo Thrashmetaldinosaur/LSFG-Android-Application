@@ -51,6 +51,8 @@ class LsfgForegroundService : Service() {
     private var overlay: OverlayManager? = null
     private var drawer: SettingsDrawerOverlay? = null
     private var targetPkgPending: String? = null
+    /** App this session captures; may differ from the one chosen on the home screen. */
+    private var sessionTarget: String? = null
     private var targetAlreadyRunning = false
     private var initialCaptureStarted: Boolean = false
     private var lsfgContextActive: Boolean = false
@@ -286,6 +288,7 @@ class LsfgForegroundService : Service() {
         val ov = OverlayManager(this)
         overlay = ov
         targetPkgPending = targetPkg
+        sessionTarget = targetPkg
         targetAlreadyRunning = intent.getBooleanExtra(EXTRA_TARGET_RUNNING, false)
         initialCaptureStarted = false
 
@@ -756,7 +759,7 @@ class LsfgForegroundService : Service() {
                         activeRenderH = renderH
                         cap?.setLsfgMode(renderW, renderH)
                         cap?.setLsfgNativeInputEnabled(true)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
+                        val reinitTarget = sessionTarget ?: LsfgPreferences(this).load().targetPackage
                         startShizukuVideo(shizukuCapture, reinitTarget, renderW, renderH, cfg)
                         startRootVideo(rootCapture, reinitTarget, renderW, renderH, cfg)
                         mainHandler.post {
@@ -767,7 +770,7 @@ class LsfgForegroundService : Service() {
                         activeRenderW = 0
                         activeRenderH = 0
                         if (surface != null) cap?.setSurface(surface, targetW, targetH)
-                        val reinitTarget = targetPkgPending ?: LsfgPreferences(this).load().targetPackage
+                        val reinitTarget = sessionTarget ?: LsfgPreferences(this).load().targetPackage
                         startShizukuVideo(shizukuCapture, reinitTarget, renderW, renderH, cfg)
                         startRootVideo(rootCapture, reinitTarget, renderW, renderH, cfg)
                         mainHandler.post {
@@ -813,7 +816,7 @@ class LsfgForegroundService : Service() {
             override fun activeRenderWidth(): Int = activeRenderW
             override fun activeRenderHeight(): Int = activeRenderH
             override fun targetPackage(): String? =
-                LsfgPreferences(this@LsfgForegroundService).load().targetPackage
+                sessionTarget ?: LsfgPreferences(this@LsfgForegroundService).load().targetPackage
             override fun vsyncPeriodNs(): Long {
                 val hz = runCatching {
                     val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager

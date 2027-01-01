@@ -171,6 +171,7 @@
     <string name="app_picker_hint">Pick the game or app you want to apply frame generation to. It will be launched when you start the session.</string>
 
     <string name="tile_label">LSFG</string>
+    <string name="tile_open_game_first">Open a game first, then tap LSFG.</string>
     <string name="nav_automatic_overlay">Automatic Overlay</string>
     <string name="automatic_overlay_title">Automatic Overlay</string>
     <string name="automatic_overlay_hint">Pick the apps that should automatically show the LSFG launcher when opened from the home screen. A small floating icon appears on top of the game; tap it to start the frame-generation overlay.</string>

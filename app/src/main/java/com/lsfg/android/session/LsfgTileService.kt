@@ -5,17 +5,23 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.widget.Toast
+import com.lsfg.android.R
+import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.ui.MainActivity
 import com.lsfg.android.ui.ProjectionRequestActivity
 
 /**
  * Quick Settings tile that turns LSFG on or off over the game that is already
- * running. It uses the target app selected on the home screen; without one it
- * opens the app so the user can pick it.
+ * running. With root capture it uses the app in front; otherwise the target app
+ * selected on the home screen, and without one it opens the app to pick it.
  */
 class LsfgTileService : TileService() {
 
@@ -32,7 +38,32 @@ class LsfgTileService : TileService() {
             LsfgForegroundService.stop(this)
             return
         }
-        val target = LsfgPreferences(this).load().targetPackage
+        val prefs = LsfgPreferences(this).load()
+        if (prefs.captureSource != CaptureSource.ROOT) {
+            startFor(prefs.targetPackage)
+            return
+        }
+        // Root capture follows one app: use the one in front instead of the one
+        // chosen in LSFG, so the tile works in any game.
+        Thread({
+            val front = RootAccess.foregroundPackage()
+            Handler(Looper.getMainLooper()).post {
+                when {
+                    front == null -> startFor(prefs.targetPackage)
+                    front == packageName || front == homePackage() ->
+                        Toast.makeText(this, R.string.tile_open_game_first, Toast.LENGTH_LONG).show()
+                    else -> startFor(front)
+                }
+            }
+        }, "lsfg-tile").start()
+    }
+
+    private fun homePackage(): String? = packageManager.resolveActivity(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+        PackageManager.MATCH_DEFAULT_ONLY,
+    )?.activityInfo?.packageName
+
+    private fun startFor(target: String?) {
         openAndCollapse(
             if (target != null) {
                 ProjectionRequestActivity.buildIntent(this, target)

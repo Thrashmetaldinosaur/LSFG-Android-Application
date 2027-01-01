@@ -227,18 +227,10 @@ class RootCaptureEngine(private val ctx: Context) {
             return
         }
         everConnected = false
-        // libsu remembers a refused su request for the life of the process, and
-        // RootService.bind then does nothing at all, without an error. So ask
-        // again on every start, off the main thread (su may show a prompt), and
-        // only bind once root is confirmed.
+        // RootService.bind does nothing at all, without an error, when root was
+        // refused. So ask first, off the main thread, and bind once confirmed.
         Thread({
-            val granted = runCatching {
-                Shell.getCachedShell()?.takeIf { !it.isRoot }?.close()
-                Shell.getShell().isRoot
-            }.getOrElse {
-                LsfgLog.w(TAG, "su request failed", it)
-                false
-            }
+            val granted = RootAccess.request()
             mainHandler.post { bindWithRoot(granted) }
         }, "lsfg-su-check").start()
     }
