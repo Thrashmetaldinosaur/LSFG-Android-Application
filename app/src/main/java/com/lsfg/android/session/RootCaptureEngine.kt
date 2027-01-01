@@ -227,6 +227,29 @@ class RootCaptureEngine(private val ctx: Context) {
             return
         }
         everConnected = false
+        // libsu remembers a refused su request for the life of the process, and
+        // RootService.bind then does nothing at all, without an error. So ask
+        // again on every start, off the main thread (su may show a prompt), and
+        // only bind once root is confirmed.
+        Thread({
+            val granted = runCatching {
+                Shell.getCachedShell()?.takeIf { !it.isRoot }?.close()
+                Shell.getShell().isRoot
+            }.getOrElse {
+                LsfgLog.w(TAG, "su request failed", it)
+                false
+            }
+            mainHandler.post { bindWithRoot(granted) }
+        }, "lsfg-su-check").start()
+    }
+
+    private fun bindWithRoot(granted: Boolean) {
+        if (pendingStart == null) return // stopped while su was asking
+        if (!granted) {
+            LsfgLog.w(TAG, "Root access denied")
+            errorListener?.onError("Root access denied. Allow LSFG in your root manager (Magisk: Superuser), then start again.")
+            return
+        }
         runCatching {
             val intent = Intent(ctx, RootCaptureService::class.java)
             RootService.bind(intent, connection)
