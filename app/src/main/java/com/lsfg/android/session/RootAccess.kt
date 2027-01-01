@@ -1,5 +1,6 @@
 package com.lsfg.android.session
 
+import android.os.Build
 import com.topjohnwu.superuser.Shell
 
 /** Root shell helpers. Call these off the main thread: su may show a prompt. */
@@ -30,6 +31,18 @@ object RootAccess {
     /** Closes the quick settings panel, if root is already there. Apps can't otherwise. */
     fun closeQuickSettings() {
         if (Shell.getCachedShell()?.isRoot == true) Shell.cmd("cmd statusbar collapse").submit()
+    }
+
+    /**
+     * Lets Android show at most [fps] frames a second of the app with this [uid], in
+     * step with the screen; 0 removes the limit. Gone after a restart of the device.
+     * 1039 is SurfaceFlinger's per-app frame rate override, Android 12 and later.
+     */
+    fun limitFrameRate(uid: Int, fps: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        Shell.cmd("service call SurfaceFlinger 1039 i32 $uid f $fps").submit {
+            LsfgLog.i(TAG, "frame rate limit uid=$uid fps=$fps: ${it.out.joinToString(" ")}")
+        }
     }
 
     internal fun parseTopPackage(lines: List<String>): String? =

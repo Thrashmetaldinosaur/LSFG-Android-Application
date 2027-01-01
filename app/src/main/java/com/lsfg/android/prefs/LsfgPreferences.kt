@@ -11,6 +11,8 @@ data class LsfgConfig(
     val multiplier: Int,
     /** Choose the multiplier from the game's frame rate; [multiplier] is then unused. */
     val autoMultiplier: Boolean,
+    /** Root only: Android shows at most 60 frames a second of the game while LSFG runs. */
+    val limitGameTo60: Boolean,
     val flowScale: Float,
     val performanceMode: Boolean,
     val hdrMode: Boolean,
@@ -233,6 +235,7 @@ class LsfgPreferences(ctx: Context) {
         lsfgEnabled = prefs.getBoolean(KEY_LSFG_ENABLED, true),
         multiplier = prefs.getInt(KEY_MULTIPLIER, 2).coerceIn(2, 8),
         autoMultiplier = prefs.getBoolean(KEY_AUTO_MULTIPLIER, true),
+        limitGameTo60 = prefs.getBoolean(KEY_LIMIT_GAME_60, false),
         flowScale = prefs.getFloat(KEY_FLOW_SCALE, 1.0f).coerceIn(0.25f, 1.0f),
         performanceMode = prefs.getBoolean(KEY_PERF, true),
         hdrMode = prefs.getBoolean(KEY_HDR, false),
@@ -298,6 +301,7 @@ class LsfgPreferences(ctx: Context) {
 
     fun setLsfgEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_LSFG_ENABLED, value).apply()
     fun setAutoMultiplier(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MULTIPLIER, value).apply()
+    fun setLimitGameTo60(value: Boolean) = prefs.edit().putBoolean(KEY_LIMIT_GAME_60, value).apply()
     fun setMultiplier(value: Int) = prefs.edit().putInt(KEY_MULTIPLIER, value).apply()
     fun setFlowScale(value: Float) = prefs.edit().putFloat(KEY_FLOW_SCALE, value).apply()
     fun setPerformance(value: Boolean) = prefs.edit().putBoolean(KEY_PERF, value).apply()
@@ -378,6 +382,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_LSFG_ENABLED = "lsfg_enabled"
         private const val KEY_MULTIPLIER = "multiplier"
         private const val KEY_AUTO_MULTIPLIER = "auto_multiplier"
+        private const val KEY_LIMIT_GAME_60 = "limit_game_60"
         private const val KEY_FLOW_SCALE = "flow_scale"
         private const val KEY_PERF = "performance"
         private const val KEY_HDR = "hdr"

@@ -1877,6 +1877,7 @@ void workerThread() {
     } prof{};
     constexpr uint32_t kProfileWindow = 60;
     AutoMultiplier autoMultiplier{};
+    CaptureRate captureRate{};
 
     // Clear the overlay to fully transparent before the capture loop starts.
     // The overlay ANativeWindow retains the last posted buffer across sessions,
@@ -1907,6 +1908,7 @@ void workerThread() {
 
     while (true) {
         State::PendingFrame pendingFrame{};
+        int skippedCaptures = 0;
         {
             std::unique_lock<std::mutex> lock(g.mu);
             g.pendingCv.wait(lock, []{ return g.stopRequested || !g.pending.empty(); });
@@ -1914,6 +1916,7 @@ void workerThread() {
             // Fallen behind: working through old captures would only keep
             // everything late, so continue with the newest one.
             while (g.pending.size() > 1) {
+                ++skippedCaptures;
                 AHardwareBuffer_release(g.pending.front().ahb);
                 g.pending.pop_front();
                 prof.dropped++;
@@ -2153,6 +2156,8 @@ void workerThread() {
                 havePrevCaptureTimestamp &&
                 pendingFrame.captureTimestampNs > prevCaptureTimestampNs;
             if (firstAfterIdle) suppressGeneratedFrames = true;
+            if (firstAfterIdle) captureRate.reset();
+            captureRate.add(pendingFrame.captureTimestampNs, skippedCaptures);
             if (!firstAfterIdle && (haveShizukuCadence || haveCaptureDelta)) {
                 // Hard floor (125 Hz) and absolute ceiling (1 Hz). The ceiling
                 // prevents the worker from sleeping for many seconds if the
@@ -2230,7 +2235,8 @@ void workerThread() {
                         / static_cast<double>(capHz);
                     if (rawNs < capFloorNs) rawNs = capFloorNs;
                 }
-                smoothIntervalNs = std::max(emaNs, minNs);
+                smoothIntervalNs = std::max(captureRate.intervalNs() > 0
+                    ? static_cast<double>(captureRate.intervalNs()) : emaNs, minNs);
 
                 // Anti-jitter gate disabled: on at least one device pairing
                 // (Adreno 840 + Shizuku capture service on Snapdragon) the
@@ -2367,18 +2373,19 @@ void workerThread() {
             prof.blitNs     += blitWorkNsThisFrame;
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
             prof.samples++;
-            if (g.autoMultiplier && timed && !rebuilding && !suppressGeneratedFrames) {
+            const int64_t typicalNs = captureRate.typicalNs();
+            if (g.autoMultiplier && timed && typicalNs > 0 && !rebuilding && !suppressGeneratedFrames) {
                 const int64_t framegenNs =
                     std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();
                 const int64_t otherNs =
                     std::chrono::duration_cast<ns>(tPresentDone - frameWorkStartedAt).count();
                 const int want = autoMultiplier.update(
-                    static_cast<int64_t>(smoothIntervalNs),
+                    typicalNs,
                     g.scheduler.period(), g.multiplier + 1, otherNs, framegenNs,
                     blitWorkNsThisFrame);
                 if (want != g.multiplier + 1) {
                     LOGW("automatic multiplier: %dx -> %dx (a new frame every %.1f ms)",
-                         g.multiplier + 1, want, smoothIntervalNs / 1e6);
+                         g.multiplier + 1, want, typicalNs / 1e6);
                     g.multiplier = want - 1;
                     g.rebuild.store(State::Rebuild::Running, std::memory_order_relaxed);
                     g.rebuildThread = std::thread(rebuildFramegen);

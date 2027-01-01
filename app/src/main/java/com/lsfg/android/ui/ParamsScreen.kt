@@ -147,6 +147,19 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
                 )
             }
 
+            if (state.captureSource == CaptureSource.ROOT) {
+                ToggleRow(
+                    icon = Icons.Filled.Timeline,
+                    title = stringResource(R.string.param_limit_game_60),
+                    description = stringResource(R.string.param_limit_game_60_desc),
+                    checked = state.limitGameTo60,
+                    onCheckedChange = {
+                        prefs.setLimitGameTo60(it)
+                        refreshConfigState(prefs)
+                    },
+                )
+            }
+
             ValueSlider(
                 title = stringResource(R.string.param_flow_scale),
                 valueDisplay = "%.2f".format(state.flowScale),

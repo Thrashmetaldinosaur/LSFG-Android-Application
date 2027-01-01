@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.shizuku.IShizukuCaptureService
 import com.lsfg.android.shizuku.IShizukuFrameCallback
 import com.topjohnwu.superuser.Shell
@@ -41,6 +42,7 @@ class RootCaptureEngine(private val ctx: Context) {
     private var lastPostedCount: Long = 0L
     private var graphRealEma: Float = 0f
     private var graphGenEma: Float = 0f
+    private var limitedUid: Int? = null
     @Volatile private var everConnected: Boolean = false
 
     private val connection = object : ServiceConnection {
@@ -94,6 +96,7 @@ class RootCaptureEngine(private val ctx: Context) {
         }
         runCatching {
             svc.startCapture(targetUid, width, height, maxFps, frameCallback)
+            limitGame(targetUid.takeIf { LsfgPreferences(ctx).load().limitGameTo60 })
             LsfgLog.i(TAG, "Root ${if (metricsOnly) "metrics" else "capture"} started pkg=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {
             LsfgLog.w(TAG, "Root startCapture failed", it)
@@ -103,12 +106,22 @@ class RootCaptureEngine(private val ctx: Context) {
 
     fun stop() {
         pendingStart = null
+        limitGame(null)
         stopFpsCounter()
         stopFrameGraph()
         runCatching { service?.stopCapture() }
         runCatching { RootService.unbind(connection) }
         service = null
         everConnected = false
+    }
+
+    /** Limits the app with this uid to 60 fps and frees the one limited before. */
+    @Synchronized
+    private fun limitGame(uid: Int?) {
+        if (uid == limitedUid) return
+        limitedUid?.let { RootAccess.limitFrameRate(it, 0) }
+        uid?.let { RootAccess.limitFrameRate(it, 60) }
+        limitedUid = uid
     }
 
     fun pauseCapture() {

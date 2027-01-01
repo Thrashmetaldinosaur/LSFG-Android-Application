@@ -83,7 +83,9 @@
     <string name="dll_reextract_button">Re-extract shaders</string>
 
     <string name="param_auto_multiplier">Automatic multiplier</string>
-    <string name="param_auto_multiplier_desc">Follows the game\'s frame rate to fill the screen\'s refresh rate. On a 120 Hz screen: 2× at 60 fps, 3× at 40, 4× at 30. Turn off to choose it yourself.</string>
+    <string name="param_auto_multiplier_desc">Follows the game\'s frame rate to fill the screen\'s refresh rate. On a 120 Hz screen: 2× at 60 fps, 3× at 40 or 50, 4× at 30. Turn off to choose it yourself.</string>
+    <string name="param_limit_game_60">Limit the game to 60 fps</string>
+    <string name="param_limit_game_60_desc">For games and emulators that draw more than 60 frames a second, which costs the GPU twice the work. Root only, from the next start. In RetroArch also set the vertical sync swap interval to 1, or games run at half speed.</string>
     <string name="param_multiplier">Frame multiplier</string>
     <string name="param_multiplier_desc">Number of frames produced per real frame. 2 = one interpolated frame between each pair. 3–4 recommended on mobile.</string>
     <string name="param_flow_scale">Flow scale</string>

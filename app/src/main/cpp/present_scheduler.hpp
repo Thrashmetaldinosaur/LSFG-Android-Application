@@ -108,7 +108,10 @@ private:
             static_cast<double>(captureNs - previous) / static_cast<double>(intervalNs) + 0.4));
         const int64_t expected = previous + steps * intervalNs;
         const int64_t off = captureNs - expected;
-        if (previous == 0 || steps > 4 || std::abs(off) > period_ * 3 / 2) {
+        // A 30 fps film in a 50 fps game changes after 20 or 40 ms in turn: that is
+        // still one steady rhythm.
+        const int64_t tolerance = std::max(period_ * 3 / 2, intervalNs * 6 / 10);
+        if (previous == 0 || steps > 4 || std::abs(off) > tolerance) {
             content_ = captureNs;  // start, pause, or a different rhythm
         } else {
             content_ = expected + off / 10;

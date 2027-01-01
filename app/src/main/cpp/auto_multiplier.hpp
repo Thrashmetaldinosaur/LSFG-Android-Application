@@ -1,12 +1,73 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace lsfg_android {
 
-// Picks the multiplier that fills the display evenly: on a 120 Hz screen 2x for
-// a 60 fps game, 3x for 40 and 4x for 30. Changing it interrupts the generated
+// Average time between a game's new frames over the last ~24 of them, so that an
+// uneven rhythm (a 30 fps film in a 50 fps game) still gives one steady number.
+class CaptureRate {
+public:
+    void reset() { count_ = 0; }
+
+    // `skipped`: captures thrown away since the last call. They count as frames,
+    // or falling behind would look like a slower game.
+    void add(int64_t captureNs, int skipped) {
+        if (count_ > 0) {
+            const int64_t interval = (captureNs - last_) / (skipped + 1);
+            const int64_t average = intervalNs();
+            const bool differs = average > 0 &&
+                (interval > average * 8 / 5 || interval * 8 / 5 < average);
+            // A few in a row: the game changed its rate, so start over.
+            unlike_ = differs ? unlike_ + 1 : 0;
+            if (unlike_ >= 5) { count_ = 1; unlike_ = 0; }
+            for (int i = 0; i <= skipped; ++i) intervals_[count_++ % kWindow] = interval;
+        } else {
+            count_ = 1;
+            intervals_[0] = 0;
+            unlike_ = 0;
+        }
+        last_ = captureNs;
+    }
+
+    // 0 until there are enough frames.
+    int64_t intervalNs() const {
+        if (count_ <= kMinimum) return 0;
+        const size_t n = std::min(count_, kWindow);
+        int64_t sum = 0;
+        // Slot 0 holds no interval until the window wrapped.
+        const size_t first = count_ > kWindow ? 0 : 1;
+        for (size_t i = first; i < n; ++i) sum += intervals_[i];
+        return sum / static_cast<int64_t>(n - first);
+    }
+
+    // The same without the shortest and longest sixth: a game that repeats a
+    // picture now and then has not become slower. 0 until there are enough frames.
+    int64_t typicalNs() const {
+        if (count_ <= kWindow) return 0;
+        auto sorted = intervals_;
+        std::sort(sorted.begin(), sorted.end());
+        constexpr size_t kTrim = kWindow / 6;
+        int64_t sum = 0;
+        for (size_t i = kTrim; i < kWindow - kTrim; ++i) sum += sorted[i];
+        return sum / static_cast<int64_t>(kWindow - 2 * kTrim);
+    }
+
+private:
+    static constexpr size_t kWindow = 24;
+    static constexpr size_t kMinimum = 8;
+    std::array<int64_t, kWindow> intervals_{};
+    size_t count_ = 0;
+    int64_t last_ = 0;
+    int unlike_ = 0;
+};
+
+// Picks the multiplier that fills every refresh of the display: on a 120 Hz screen
+// 2x for a 60 fps game, 3x for 40 to 50 and 4x for 30. Changing it interrupts the generated
 // frames for a moment, so it waits until the game's new rate has settled.
 class AutoMultiplier {
 public:
@@ -27,26 +88,39 @@ public:
         if (want == current) { same_ = 0; return current; }
         same_ = want == candidate_ ? same_ + 1 : 1;
         candidate_ = want;
-        // Too many frames for the time there is hurts more than too few.
-        if (same_ < (want > current ? kUpAfter : kDownAfter)) return current;
+        // Too many frames for the time there is hurts more than too few. A frame too
+        // many that does fit is harmless, and every change costs a short hiccup.
+        const bool urgent = cost(current) > intervalNs * 0.95 ||
+                            static_cast<double>(intervalNs) / periodNs < current - 1.5;
+        const int wait = want > current ? (want == current + 1 && current > 2 ? kCalmAfter : kUpAfter)
+                                        : (urgent ? kDownAfter : kCalmAfter);
+        if (same_ < wait) return current;
         same_ = 0;
         perGenerated_ = perShown_ = otherNs_ = 0;
         return want;
     }
 
 private:
-    static constexpr int kUpAfter = 40;
+    static constexpr int kUpAfter = 16;
     static constexpr int kDownAfter = 12;
+    static constexpr int kCalmAfter = 60;
+
+    double cost(int m) const { return otherNs_ + perGenerated_ * (m - 1) + perShown_ * m; }
 
     int pick(double interval, double period, int current) const {
         const double ratio = interval / period;
-        const int refreshes = static_cast<int>(std::lround(ratio));
-        // No steady rhythm, or so slow that it is a menu or a loading screen.
-        if (refreshes > 8 || std::abs(ratio - refreshes) > 0.25) return current;
-        for (int m = kMax; m > 2; --m) {
-            if (refreshes % m != 0) continue;
-            const double cost = otherNs_ + perGenerated_ * (m - 1) + perShown_ * m;
-            if (cost < interval * (m > current ? 0.8 : 0.95)) return m;
+        // So slow that it is a menu or a loading screen.
+        if (ratio > 8) return current;
+        // 50 fps on 120 Hz is 2.4 refreshes per frame: 3x has a frame for each
+        // refresh, and the scheduler leaves out the ones that are too many.
+        // A 60 fps game that repeats a picture now and then measures a little slower
+        // (2.2 refreshes), hence the tolerance.
+        constexpr double kTolerance = 0.3;
+        const int refreshes = static_cast<int>(std::ceil(ratio - kTolerance));
+        const bool even = std::abs(ratio - refreshes) <= kTolerance;
+        for (int m = std::min(refreshes, kMax); m > 2; --m) {
+            if (even && refreshes % m != 0) continue;
+            if (cost(m) < interval * (m > current ? 0.8 : 0.95)) return m;
         }
         return 2;
     }
