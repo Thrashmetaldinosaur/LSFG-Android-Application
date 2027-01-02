@@ -13,6 +13,25 @@ generated frames into a system overlay sitting on top of the target game.
 > capture-only mirror mode (the overlay still shows the game, no
 > interpolation).
 
+## Latest showcase — Conker: Live & Reloaded (January 2027)
+
+[![Watch Conker: Live & Reloaded running with LSFG Android on a Retroid Pocket Nova](https://img.youtube.com/vi/e5hUBkd8RfY/hqdefault.jpg)](https://youtu.be/e5hUBkd8RfY)
+
+**[Watch the full video demonstration on YouTube](https://youtu.be/e5hUBkd8RfY)**
+
+This demonstration shows the latest LSFG Android fork running **Conker: Live & Reloaded** through **hakuX** on a **Retroid Pocket Nova**, using the device's **Standard performance profile**. The game is configured at **2× resolution** with **FXAA anti-aliasing enabled**.
+
+- **60 FPS source → approximately 120 FPS total output** with LSFG frame generation enabled. The on-screen HUD shows approximately `real 60.0 fps · total 120.0 fps` during gameplay. This is a demonstration on one game/device, not a performance guarantee across devices.
+- **High-fidelity gameplay with minimal visible stuttering** in this test. The uploaded video is encoded at 60 FPS, so it cannot reproduce 120 Hz motion; look at the on-screen real/total FPS counter. Recording overhead can introduce dips.
+- **Live in-game controls:** the updated side drawer can be opened without leaving the game, including **LSFG Frame Gen**, **Performance mode**, **HDR mode**, **Anti-artifacts**, **Automatic multiplier**, and frame-rate limits. The drawer leaves the running game visible on the right.
+- **Foreground-app workflow in this build:** toggle LSFG from Android Quick Settings while a game or app is already running. No restart or manual target-app selection in LSFG Android is needed for this workflow; it applies to the currently running app.
+- **Root recommended for this fork's intended experience:** this showcase uses a rooted device, and the current development effort is built around rooted-device functionality. The older MediaProjection-based and compatibility details further below are implementation notes, not proof that every feature works without root.
+
+The clip visibly demonstrates the in-game **side-panel layout** and the **real vs total FPS** overlay. These are distinct from the 60 FPS video encoding rate.
+
+> [!NOTE]
+> This section documents the demonstrated state of the fork as of January 2, 2027. Some older architecture and UX descriptions below refer to earlier capture, overlay, and target-selection flows and should not be interpreted as a current setup tutorial for the root-focused build.
+
 ## What's in the box
 
 ### Capture and overlay
