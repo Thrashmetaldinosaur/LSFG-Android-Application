@@ -3,7 +3,6 @@ package com.lsfg.android.session
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.PixelFormat
-import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -11,15 +10,21 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.lsfg.android.R
 import com.lsfg.android.prefs.DrawerEdge
 import com.lsfg.android.prefs.LsfgPreferences
 
 /**
- * What the two pull-out panels ([SettingsDrawerOverlay], [LauncherDotOverlay]) share: a strip in
- * the middle of a screen edge that stays invisible. A small bar shows where it is for a few
- * seconds, the first times with a line of text beside it, then nothing covers the game.
+ * What the two pull-out panels ([SettingsDrawerOverlay], [LauncherDotOverlay]) share: an
+ * invisible strip in the middle of a screen edge that takes the swipe. A small bar shows where it
+ * is for a few seconds, the first times with a line of text beside it, then nothing covers the
+ * game.
+ *
+ * The strip has a small window of its own that never changes. Android decides only after a swipe
+ * has gone some way whether it was "back" or a wish to see its bars, and looks up then which areas
+ * it must leave alone. A window that is just growing to hold the panel still has the old ones.
  */
 internal class EdgePull(
     private val ctx: Context,
@@ -27,13 +32,58 @@ internal class EdgePull(
     private val layoutType: Int,
     private val edge: DrawerEdge,
     private val handle: View,
+    handleParams: FrameLayout.LayoutParams,
+    onTouch: View.OnTouchListener,
 ) {
+    private val strip = FrameLayout(ctx).apply {
+        addView(handle, handleParams)
+        setOnTouchListener(onTouch)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                v.systemGestureExclusionRects = listOf(Rect(0, 0, right - left, bottom - top))
+            }
+        }
+    }
     private var fade: ValueAnimator? = null
     private var hint: View? = null
 
+    /** Call after the panel's window was added, so that the strip lies above it. */
+    fun attach() {
+        val vertical = isVertical(edge)
+        val lp = WindowManager.LayoutParams(
+            dp(if (vertical) STRIP_WIDTH_DP else STRIP_LENGTH_DP),
+            dp(if (vertical) STRIP_LENGTH_DP else STRIP_WIDTH_DP),
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = stripGravity(edge)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        }
+        runCatching { wm.addView(strip, lp) }
+            .onFailure { Log.w(TAG, "strip not added", it) }
+    }
+
+    fun detach() {
+        hideBar()
+        runCatching { wm.removeView(strip) }
+    }
+
+    /** Takes the strip away while there is nothing to open the panel for. */
+    fun setActive(active: Boolean) {
+        if (!active) hideBar()
+        strip.visibility = if (active) View.VISIBLE else View.GONE
+    }
+
     /** Shows the bar, and the first times also [text] when it is given. */
     fun showBriefly(text: String? = null) {
-        hide()
+        hideBar()
         val withHint = text != null && LsfgPreferences(ctx).takeEdgeHint()
         if (withHint) addHint(text!!)
         handle.visibility = View.VISIBLE
@@ -54,39 +104,11 @@ internal class EdgePull(
         }
     }
 
-    fun hide() {
+    fun hideBar() {
         fade?.cancel()
         fade = null
         handle.visibility = View.GONE
         removeHint()
-    }
-
-    /**
-     * Android would take a swipe that starts here as "back", or bring up its bars. It decides
-     * only after the swipe has gone some way, when the window may already cover the screen while
-     * Android still has the rectangles of the strip. So both are always given: where the strip is
-     * in its own small window and where it is in one that covers the screen.
-     */
-    fun keepFromSystem(root: View) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val screen = Point()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealSize(screen)
-            val w = dp(if (isVertical(edge)) STRIP_WIDTH_DP else STRIP_LENGTH_DP)
-            val h = dp(if (isVertical(edge)) STRIP_LENGTH_DP else STRIP_WIDTH_DP)
-            val x = when (edge) {
-                DrawerEdge.LEFT -> 0
-                DrawerEdge.RIGHT -> screen.x - w
-                else -> (screen.x - w) / 2
-            }
-            val y = when (edge) {
-                DrawerEdge.TOP -> 0
-                DrawerEdge.BOTTOM -> screen.y - h
-                else -> (screen.y - h) / 2
-            }
-            v.systemGestureExclusionRects = listOf(Rect(0, 0, w, h), Rect(x, y, x + w, y + h))
-        }
     }
 
     private fun addHint(text: String) {

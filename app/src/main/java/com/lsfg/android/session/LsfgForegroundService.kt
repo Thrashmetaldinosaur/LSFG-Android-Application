@@ -314,6 +314,10 @@ class LsfgForegroundService : Service() {
         val rootCap = if (captureSource == CaptureSource.ROOT) {
             RootCaptureEngine(this).also { engine ->
                 engine.overlayWindow = ov::windowSurface
+                engine.gameVisibleListener = { visible ->
+                    ov.setShown(visible)
+                    drawer?.setShown(visible)
+                }
                 engine.setErrorListener { msg ->
                     LsfgLog.w(TAG, msg)
                     ov.updateStatus(msg)

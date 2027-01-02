@@ -15,6 +15,7 @@ class RootCaptureService : RootService() {
     inner class Impl : IShizukuCaptureService.Stub() {
 
         private var loop: VsyncCaptureLoop? = null
+        private val visibility by lazy { AppVisibility(this@RootCaptureService) }
 
         override fun startCapture(
             targetUid: Int,
@@ -42,6 +43,8 @@ class RootCaptureService : RootService() {
         }
 
         override fun trustOverlay(window: SurfaceControl?) = TrustedOverlay.apply(window)
+
+        override fun isAppVisible(uid: Int): Boolean = visibility.isVisible(uid)
 
         override fun describeBackend(): String =
             "root uid=${android.os.Process.myUid()} sdk=${android.os.Build.VERSION.SDK_INT}"

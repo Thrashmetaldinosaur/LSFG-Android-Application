@@ -456,6 +456,25 @@ class OverlayManager(
     }
 
     /**
+     * Makes the overlay see-through while the game is not on the screen, so that it doesn't cover
+     * whatever is there instead. Everything keeps running and is back at once.
+     */
+    fun setShown(shown: Boolean) {
+        val r = root ?: return
+        val wm = hostWindowManager ?: return
+        if (!r.isAttachedToWindow) return
+        val lp = r.layoutParams as? WindowManager.LayoutParams ?: return
+        lp.alpha = if (shown) 1f else 0f
+        lp.flags = if (shown) {
+            lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        }
+        runCatching { wm.updateViewLayout(r, lp) }
+            .onFailure { Log.w(TAG, "setShown($shown) failed", it) }
+    }
+
+    /**
      * Re-reads display metrics and resizes the overlay window to match a new
      * orientation / display configuration. Idempotent; safe to call multiple
      * times for a single rotation. The actual `wm.updateViewLayout` is posted

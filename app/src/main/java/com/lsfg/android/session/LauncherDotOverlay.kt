@@ -70,8 +70,6 @@ class LauncherDotOverlay(
 
     private var screenW: Int = 0
     private var screenH: Int = 0
-    private var edgeStripWidthPx: Int = 0
-    private var edgeStripLengthPx: Int = 0
     private var handleWidthPx: Int = 0
     private var handleHeightPx: Int = 0
     private var panelWidthPx: Int = 0
@@ -138,8 +136,6 @@ class LauncherDotOverlay(
         val dm = ctx.resources.displayMetrics
         screenW = dm.widthPixels
         screenH = dm.heightPixels
-        edgeStripWidthPx = dp(EdgePull.STRIP_WIDTH_DP)
-        edgeStripLengthPx = dp(EdgePull.STRIP_LENGTH_DP)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
         iconSizePx = dp(48)
@@ -173,7 +169,7 @@ class LauncherDotOverlay(
             flags,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = collapsedWindowGravity()
+            gravity = Gravity.TOP or Gravity.START
             x = if (entryMode == OverlayMode.ICON_BUTTON) iconX else 0
             y = if (entryMode == OverlayMode.ICON_BUTTON) iconY else 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -214,12 +210,10 @@ class LauncherDotOverlay(
                 isFocusable = false
             }
             handleView = handle
-            rootLayout.addView(handle, handleLayoutParams())
-            attachEdgeSwipeBehavior(rootLayout)
-            edgePull = EdgePull(ctx, wm, layoutType, drawerEdge, handle).apply {
-                keepFromSystem(rootLayout)
-                showBriefly(EdgePull.launcherHint(ctx))
-            }
+            edgePull = EdgePull(
+                ctx, wm, layoutType, drawerEdge, handle, handleLayoutParams(), edgeSwipeListener(),
+            )
+            rootLayout.visibility = View.GONE // until the panel is pulled out
         } else {
             val icon = buildIconButton()
             iconButton = icon
@@ -229,6 +223,10 @@ class LauncherDotOverlay(
 
         runCatching { wm.addView(rootLayout, lp) }
             .onFailure { Log.w(TAG, "addView failed", it) }
+        edgePull?.run {
+            attach()
+            showBriefly(EdgePull.launcherHint(ctx))
+        }
         registerDisplayListener()
         Log.i(TAG, "Launcher entry shown (mode=$entryMode)")
     }
@@ -239,7 +237,7 @@ class LauncherDotOverlay(
         unregisterDisplayListener()
         settleAnimator?.cancel()
         settleAnimator = null
-        edgePull?.hide()
+        edgePull?.detach()
         edgePull = null
         if (wm != null) {
             runCatching { wm.removeView(r) }
@@ -302,7 +300,8 @@ class LauncherDotOverlay(
         // Reload preferred edge in case the user toggled it via the in-game
         // drawer while the handle was hidden, then rebuild children that are
         // edge-dependent.
-        drawerEdge = LsfgPreferences(ctx).load().drawerEdge
+        // The pull-out strip stays at the edge it was made for.
+        if (entryMode == OverlayMode.ICON_BUTTON) drawerEdge = LsfgPreferences(ctx).load().drawerEdge
         panelContainer?.let { pv ->
             pv.layoutParams = panelLayoutParams()
             applyPanelProgress(pv, progress)
@@ -320,7 +319,7 @@ class LauncherDotOverlay(
             lp.height != WindowManager.LayoutParams.MATCH_PARENT) {
             lp.width = collapsedWindowWidth()
             lp.height = collapsedWindowHeight()
-            lp.gravity = collapsedWindowGravity()
+            lp.gravity = Gravity.TOP or Gravity.START
             if (entryMode == OverlayMode.ICON_BUTTON) {
                 lp.x = iconX
                 lp.y = iconY
@@ -352,9 +351,9 @@ class LauncherDotOverlay(
 
     // --- drag / snap behaviour --------------------------------------------------
 
-    private fun attachEdgeSwipeBehavior(strip: View) {
+    private fun edgeSwipeListener(): View.OnTouchListener {
         val slop = dp(8)
-        strip.setOnTouchListener { _, ev ->
+        return View.OnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     dragStartX = ev.rawX
@@ -411,7 +410,7 @@ class LauncherDotOverlay(
         expanded = p >= 0.99f
         if (entryMode == OverlayMode.DRAWER) {
             if (p > 0f && wasZero) {
-                edgePull?.hide()
+                edgePull?.hideBar()
             } else if (p == 0f && !wasZero) {
                 edgePull?.showBriefly()
             }
@@ -445,6 +444,10 @@ class LauncherDotOverlay(
         val wm = hostWm ?: return
         val r = root ?: return
         if (!r.isAttachedToWindow) return
+        if (entryMode == OverlayMode.DRAWER) {
+            r.visibility = View.VISIBLE
+            return
+        }
         val lp = params ?: return
         if (lp.width == WindowManager.LayoutParams.MATCH_PARENT &&
             lp.height == WindowManager.LayoutParams.MATCH_PARENT) return
@@ -464,6 +467,12 @@ class LauncherDotOverlay(
         val wm = hostWm ?: return
         val r = root ?: return
         if (!r.isAttachedToWindow) return
+        if (entryMode == OverlayMode.DRAWER) {
+            scrim?.visibility = View.GONE
+            panelContainer?.visibility = View.GONE
+            r.visibility = View.GONE
+            return
+        }
         val lp = params ?: return
         val targetW = collapsedWindowWidth()
         val targetH = collapsedWindowHeight()
@@ -498,19 +507,12 @@ class LauncherDotOverlay(
 
     private fun collapsedWindowWidth(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
-        OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripWidthPx else edgeStripLengthPx
+        OverlayMode.DRAWER -> WindowManager.LayoutParams.MATCH_PARENT
     }
 
     private fun collapsedWindowHeight(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
-        OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripLengthPx else edgeStripWidthPx
-    }
-
-    private fun collapsedWindowGravity(): Int = when (entryMode) {
-        OverlayMode.ICON_BUTTON -> Gravity.TOP or Gravity.START
-        OverlayMode.DRAWER -> EdgePull.stripGravity(drawerEdge)
+        OverlayMode.DRAWER -> WindowManager.LayoutParams.MATCH_PARENT
     }
 
     private fun panelTravelPx(): Int =

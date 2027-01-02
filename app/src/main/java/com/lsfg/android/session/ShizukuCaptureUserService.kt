@@ -29,6 +29,9 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
 
     override fun trustOverlay(window: SurfaceControl?) = TrustedOverlay.apply(window)
 
+    /** Not watched here: this service has no context to ask with. */
+    override fun isAppVisible(uid: Int): Boolean = true
+
     override fun describeBackend(): String {
         return "uid=${android.os.Process.myUid()} sdk=${android.os.Build.VERSION.SDK_INT}"
     }

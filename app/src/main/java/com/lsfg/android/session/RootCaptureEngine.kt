@@ -29,6 +29,7 @@ class RootCaptureEngine(private val ctx: Context) {
     @Volatile private var metricsOnly: Boolean = false
     @Volatile private var fpsListener: CaptureEngine.FpsListener? = null
     @Volatile private var graphListener: CaptureEngine.FrameGraphListener? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var metricsThread: HandlerThread? = null
     private var metricsHandler: Handler? = null
     private var fpsPoller: Runnable? = null
@@ -67,6 +68,22 @@ class RootCaptureEngine(private val ctx: Context) {
 
     /** Gives the window that lies over the game. Touches pass through it while capturing. */
     var overlayWindow: (() -> SurfaceControl?)? = null
+
+    /** Told on the main thread when the game leaves the screen (false) and comes back (true). */
+    var gameVisibleListener: ((Boolean) -> Unit)? = null
+    private var gameVisible = true
+    private var watchedUid = -1
+    private val watchGame = object : Runnable {
+        override fun run() {
+            val now = runCatching { service?.isAppVisible(watchedUid) }.getOrNull() ?: true
+            if (now != gameVisible) {
+                gameVisible = now
+                LsfgLog.i(TAG, if (now) "The game is back on the screen" else "The game left the screen")
+                gameVisibleListener?.invoke(now)
+            }
+            mainHandler.postDelayed(this, WATCH_MS)
+        }
+    }
 
     /** Call again when the overlay's surface is new. */
     fun trustOverlay() {
@@ -113,6 +130,9 @@ class RootCaptureEngine(private val ctx: Context) {
             svc.startCapture(targetUid, width, height, maxFps, gameLimit, frameCallback)
             trustOverlay()
             limitGame(targetUid, gameLimit)
+            watchedUid = targetUid
+            mainHandler.removeCallbacks(watchGame)
+            mainHandler.postDelayed(watchGame, WATCH_MS)
             LsfgLog.i(TAG, "Root ${if (metricsOnly) "metrics" else "capture"} started pkg=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {
             LsfgLog.w(TAG, "Root startCapture failed", it)
@@ -122,6 +142,7 @@ class RootCaptureEngine(private val ctx: Context) {
 
     fun stop() {
         pendingStart = null
+        mainHandler.removeCallbacks(watchGame)
         stopFpsCounter()
         stopFrameGraph()
         runCatching { service?.stopCapture() } // first: it can set the limit too
@@ -244,8 +265,6 @@ class RootCaptureEngine(private val ctx: Context) {
         }
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-
     private fun bind() {
         // libsu's RootService.bind enforces main-thread invocation. start() may
         // be called from the foreground service's worker thread (e.g. on a
@@ -319,5 +338,6 @@ class RootCaptureEngine(private val ctx: Context) {
 
     companion object {
         private const val TAG = "RootCaptureEngine"
+        private const val WATCH_MS = 400L
     }
 }

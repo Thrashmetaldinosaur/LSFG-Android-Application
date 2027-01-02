@@ -8,5 +8,6 @@ interface IShizukuCaptureService {
     void stopCapture() = 2;
     String describeBackend() = 3;
     oneway void trustOverlay(in SurfaceControl window) = 4;
+    boolean isAppVisible(int uid) = 5;
     void destroy() = 16777114;
 }

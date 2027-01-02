@@ -111,8 +111,6 @@ class SettingsDrawerOverlay(
     private var settleAnimator: ValueAnimator? = null
     private var edgePull: EdgePull? = null
 
-    private var edgeStripWidthPx = 0
-    private var edgeStripLengthPx = 0
     private var handleWidthPx = 0
     private var handleHeightPx = 0
     private var panelWidthPx = 0
@@ -176,8 +174,6 @@ class SettingsDrawerOverlay(
         val dm = ctx.resources.displayMetrics
         screenW = dm.widthPixels
         screenH = dm.heightPixels
-        edgeStripWidthPx = dp(EdgePull.STRIP_WIDTH_DP)
-        edgeStripLengthPx = dp(EdgePull.STRIP_LENGTH_DP)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
         iconSizePx = dp(48)
@@ -212,7 +208,7 @@ class SettingsDrawerOverlay(
             flags,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = collapsedWindowGravity()
+            gravity = Gravity.TOP or Gravity.START
             x = if (entryMode == OverlayMode.ICON_BUTTON) iconX else 0
             y = if (entryMode == OverlayMode.ICON_BUTTON) iconY else 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -257,15 +253,10 @@ class SettingsDrawerOverlay(
                 isFocusable = false
             }
             handleView = handle
-            rootLayout.addView(
-                handle,
-                handleLayoutParams(),
+            edgePull = EdgePull(
+                ctx, wm, layoutType, drawerEdge, handle, handleLayoutParams(), edgeSwipeListener(),
             )
-            attachEdgeSwipeBehavior(rootLayout)
-            edgePull = EdgePull(ctx, wm, layoutType, drawerEdge, handle).apply {
-                keepFromSystem(rootLayout)
-                showBriefly(EdgePull.settingsHint(ctx))
-            }
+            rootLayout.visibility = View.GONE // until the panel is pulled out
         } else {
             val icon = buildIconButton()
             iconButton = icon
@@ -275,6 +266,25 @@ class SettingsDrawerOverlay(
 
         runCatching { wm.addView(rootLayout, lp) }
             .onFailure { Log.w(TAG, "addView failed", it) }
+        edgePull?.run {
+            attach()
+            showBriefly(EdgePull.settingsHint(ctx))
+        }
+    }
+
+    /** Takes the panel and the way to open it off the screen while the game isn't there. */
+    fun setShown(shown: Boolean) {
+        val r = root ?: return
+        if (!shown && progress > 0f) {
+            settleAnimator?.cancel()
+            settleAnimator = null
+            setProgress(0f)
+            collapseWindowIfNeeded()
+        }
+        edgePull?.run {
+            setActive(shown)
+            if (shown) showBriefly()
+        } ?: run { r.visibility = if (shown) View.VISIBLE else View.GONE }
     }
 
     fun hide() {
@@ -282,7 +292,7 @@ class SettingsDrawerOverlay(
         val wm = hostWindowManager
         settleAnimator?.cancel()
         settleAnimator = null
-        edgePull?.hide()
+        edgePull?.detach()
         edgePull = null
         if (wm != null) {
             runCatching { wm.removeView(r) }
@@ -637,15 +647,15 @@ class SettingsDrawerOverlay(
 
     // --- drawer state / animation -------------------------------------------------------
 
-    private fun attachEdgeSwipeBehavior(strip: View) {
+    private fun edgeSwipeListener(): View.OnTouchListener {
         val slop = dp(8)
-        strip.setOnTouchListener { _, ev ->
+        return View.OnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     // A bare touch on the strip is not enough to expand the window — we wait
-                    // until ACTION_MOVE crosses the slop threshold. Keeping the window at
-                    // `edgeStripWidthPx` while only a tap is in flight avoids forcing the
-                    // compositor to blend a full-screen overlay on top of the running game.
+                    // until ACTION_MOVE crosses the slop threshold. Keeping the window away
+                    // while only a tap is in flight avoids forcing the compositor to blend a
+                    // full-screen overlay on top of the running game.
                     dragStartX = ev.rawX
                     dragStartY = ev.rawY
                     dragStartProgress = progress
@@ -700,7 +710,7 @@ class SettingsDrawerOverlay(
         expanded = p >= 0.99f
         if (entryMode == OverlayMode.DRAWER) {
             if (p > 0f && wasZero) {
-                edgePull?.hide()
+                edgePull?.hideBar()
             } else if (p == 0f && !wasZero) {
                 edgePull?.showBriefly()
             }
@@ -736,6 +746,10 @@ class SettingsDrawerOverlay(
         val wm = hostWindowManager ?: return
         val r = root ?: return
         if (!r.isAttachedToWindow) return
+        if (entryMode == OverlayMode.DRAWER) {
+            r.visibility = View.VISIBLE
+            return
+        }
         val lp = params ?: return
         if (lp.width == WindowManager.LayoutParams.MATCH_PARENT &&
             lp.height == WindowManager.LayoutParams.MATCH_PARENT) return
@@ -756,6 +770,12 @@ class SettingsDrawerOverlay(
         val wm = hostWindowManager ?: return
         val r = root ?: return
         if (!r.isAttachedToWindow) return
+        if (entryMode == OverlayMode.DRAWER) {
+            scrim?.visibility = View.GONE
+            panelContainer?.visibility = View.GONE
+            r.visibility = View.GONE
+            return
+        }
         val lp = params ?: return
         val collapsedW = collapsedWindowWidth()
         val collapsedH = collapsedWindowHeight()
@@ -843,7 +863,7 @@ class SettingsDrawerOverlay(
         } else {
             lp.width = collapsedWindowWidth()
             lp.height = collapsedWindowHeight()
-            lp.gravity = collapsedWindowGravity()
+            lp.gravity = Gravity.TOP or Gravity.START
             if (entryMode == OverlayMode.ICON_BUTTON) {
                 lp.x = iconX
                 lp.y = iconY
@@ -1699,19 +1719,12 @@ class SettingsDrawerOverlay(
 
     private fun collapsedWindowWidth(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
-        OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripWidthPx else edgeStripLengthPx
+        OverlayMode.DRAWER -> WindowManager.LayoutParams.MATCH_PARENT
     }
 
     private fun collapsedWindowHeight(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
-        OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripLengthPx else edgeStripWidthPx
-    }
-
-    private fun collapsedWindowGravity(): Int = when (entryMode) {
-        OverlayMode.ICON_BUTTON -> Gravity.TOP or Gravity.START
-        OverlayMode.DRAWER -> EdgePull.stripGravity(drawerEdge)
+        OverlayMode.DRAWER -> WindowManager.LayoutParams.MATCH_PARENT
     }
 
     private fun panelTravelPx(): Int =
