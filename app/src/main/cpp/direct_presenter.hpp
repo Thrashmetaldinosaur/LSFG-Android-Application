@@ -9,6 +9,7 @@
 
 #include "ahb_image_bridge.hpp"
 #include "android_vk_session.hpp"
+#include "sharpen_pass.hpp"
 
 #include <android/native_window.h>
 #include <android/surface_control.h>
@@ -30,6 +31,8 @@ public:
         std::unordered_map<AHardwareBuffer *, AhbImage> images;
         std::array<VkSemaphore, 16> semaphores{};
         uint32_t nextSemaphore = 0;
+        SharpenPass sharpen;
+        bool cannotSharpen = false;
     };
 
     // When a frame with this content time (0: none was given) was handed over, was ready,
@@ -69,6 +72,9 @@ public:
     // When the GPU finished the last of those copies, known after releaseCaptures().
     int64_t captureDoneNs() const { return captureDoneNs_; }
 
+    // How much the frames are sharpened on the way to the screen, 0 (not) to 1.
+    void setSharpness(float amount);
+
     void takeTimings(const std::function<void(const Timing &)> &use);
 
 private:
@@ -86,7 +92,7 @@ private:
     AhbImage *imageFor(Side &side, AHardwareBuffer *ahb);
     Slot *freeSlot(uint32_t width, uint32_t height);
     // Returns the fence of the copy, -1 when it is already done, -2 on failure.
-    int copy(Side &side, VkImage src, VkImage dst, VkExtent2D extent);
+    int copy(Side &side, VkImage src, VkImage dst, VkExtent2D extent, float sharpness = 0);
     void releaseSlots();
 
     ASurfaceControl *control_ = nullptr;
@@ -101,6 +107,7 @@ private:
     int64_t captureDoneNs_ = 0;
     std::vector<Slot> slots_;
     uint64_t nextFrame_ = 1;
+    float sharpness_ = 0;
     std::shared_ptr<Shared> shared_;
 };
 

@@ -207,6 +207,7 @@ void DirectPresenter::drop(Side &side) {
         auto &fn = side.vk.fn;
         finish(side);
         if (&side == &framegen_) releaseCaptures();
+        side.sharpen.destroy(side.vk);
         for (auto &[ahb, image] : side.images) destroyAhbImage(side.vk, image);
         for (auto &s : side.semaphores) {
             if (s != VK_NULL_HANDLE) fn.vkDestroySemaphore(side.vk.device, s, nullptr);
@@ -227,6 +228,7 @@ void DirectPresenter::releaseSlots() {
         finish(*side);
         for (auto &s : slots_) {
             if (const auto it = side->images.find(s.ahb); it != side->images.end()) {
+                side->sharpen.forget(side->vk, it->second.image);
                 destroyAhbImage(side->vk, it->second);
                 side->images.erase(it);
             }
@@ -265,7 +267,7 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
     }
     if (slots_.size() < kMaxSlots) {
         closeFd(waitFd);
-        const AHardwareBuffer_Desc desc{
+        AHardwareBuffer_Desc desc{
             .width = width,
             .height = height,
             .layers = 1,
@@ -274,6 +276,8 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
                    | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT
                    | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
         };
+        // Written by a shader instead of a copy.
+        if (sharpness_ > 0) desc.usage |= AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
         Slot slot{};
         if (AHardwareBuffer_allocate(&desc, &slot.ahb) != 0) return nullptr;
         slots_.push_back(slot);
@@ -286,8 +290,20 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
     return oldest;
 }
 
-int DirectPresenter::copy(Side &side, VkImage src, VkImage dst, VkExtent2D extent) {
+void DirectPresenter::setSharpness(float amount) {
+    if (amount == sharpness_) return;
+    // The screen buffers need another kind of memory.
+    if ((amount > 0) != (sharpness_ > 0)) releaseSlots();
+    sharpness_ = amount;
+}
+
+int DirectPresenter::copy(Side &side, VkImage src, VkImage dst, VkExtent2D extent, float sharpness) {
     auto &vk = side.vk;
+    if (sharpness > 0 && !side.sharpen.ready() && !side.cannotSharpen && !side.sharpen.create(vk)) {
+        LOGW("sharpening does not work on this device");
+        side.cannotSharpen = true;
+    }
+    const bool sharpen = sharpness > 0 && side.sharpen.ready();
     VkCommandBuffer cb = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     if (!acquireCommandRing(vk, cb, fence)) return -2;
@@ -315,33 +331,56 @@ int DirectPresenter::copy(Side &side, VkImage src, VkImage dst, VkExtent2D exten
     const VkMemoryBarrier written{
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT,
     };
-    const VkImageMemoryBarrier pre[2] = {
-        barrier(src, 0, VK_ACCESS_TRANSFER_READ_BIT,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, true),
-        barrier(dst, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true),
+    const auto recordCopy = [&] {
+        const VkImageMemoryBarrier pre[2] = {
+            barrier(src, 0, VK_ACCESS_TRANSFER_READ_BIT,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, true),
+            barrier(dst, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true),
+        };
+        vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &written, 0, nullptr, 2, pre);
+        const VkImageCopy region{
+            .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .srcOffset = {0, 0, 0},
+            .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            .dstOffset = {0, 0, 0},
+            .extent = {extent.width, extent.height, 1},
+        };
+        vk.fn.vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        const VkImageMemoryBarrier post[2] = {
+            barrier(src, VK_ACCESS_TRANSFER_READ_BIT, 0,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, false),
+            barrier(dst, VK_ACCESS_TRANSFER_WRITE_BIT, 0,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, false),
+        };
+        vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
     };
-    vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &written, 0, nullptr, 2, pre);
-    const VkImageCopy region{
-        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .srcOffset = {0, 0, 0},
-        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-        .dstOffset = {0, 0, 0},
-        .extent = {extent.width, extent.height, 1},
-    };
-    vk.fn.vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-    const VkImageMemoryBarrier post[2] = {
-        barrier(src, VK_ACCESS_TRANSFER_READ_BIT, 0,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, false),
-        barrier(dst, VK_ACCESS_TRANSFER_WRITE_BIT, 0,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, false),
-    };
-    vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
+    bool sharpened = false;
+    if (sharpen) {
+        const VkImageMemoryBarrier pre[2] = {
+            barrier(src, 0, VK_ACCESS_SHADER_READ_BIT,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, true),
+            barrier(dst, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, true),
+        };
+        vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &written, 0, nullptr, 2, pre);
+        sharpened = side.sharpen.record(vk, cb, src, dst, extent, sharpness);
+        const VkImageMemoryBarrier post[2] = {
+            barrier(src, VK_ACCESS_SHADER_READ_BIT, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, false),
+            barrier(dst, VK_ACCESS_SHADER_WRITE_BIT, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, false),
+        };
+        vk.fn.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
+    }
+    if (!sharpened) recordCopy();
     vk.fn.vkEndCommandBuffer(cb);
 
     const VkSemaphore done = side.semaphores[side.nextSemaphore];
@@ -402,7 +441,7 @@ bool DirectPresenter::present(const AhbImage &src, bool onFramegen, int64_t notB
     const AhbImage *from = imageFor(side, src.ahb);
     const AhbImage *to = imageFor(side, slot->ahb);
     if (from == nullptr || to == nullptr) return false;
-    const int ready = copy(side, from->image, to->image, src.extent);
+    const int ready = copy(side, from->image, to->image, src.extent, sharpness_);
     if (ready < -1) return false;
 
     slot->frame = nextFrame_++;

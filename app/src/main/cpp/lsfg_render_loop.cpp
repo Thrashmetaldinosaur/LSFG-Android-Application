@@ -106,6 +106,7 @@ struct State {
     bool initialized = false;
     bool performanceMode = false;
     std::unique_ptr<FramegenPipeline> framegen;  // null: only the real frames are shown
+    bool framegenMixed = false;   // see RenderLoopConfig
     bool framegenFp16 = false;    // load IDs 304..351 (FP16 SPIR-V) instead of 255..302 (DXBC->SPIR-V)
     bool hdr = false;
     float flowScale = 1.0f;
@@ -165,6 +166,7 @@ struct State {
     // would error too, so passthrough is the right behaviour anyway.
     std::atomic<bool> framegenAutoDisabled{false};
     std::atomic<bool> antiArtifacts{false};
+    std::atomic<float> sharpness{0.0f};
     std::atomic<uint64_t> cacheHits{0};
     std::atomic<uint64_t> cacheMisses{0};
     bool npuPostProcessing = false;
@@ -1430,14 +1432,21 @@ bool initFramegen(const char *cacheDir) {
              (int)deviceHasVMM);
     }
 
-    auto loader = [cache, useFp16, useFp32Spirv](const std::string &name) -> std::vector<uint8_t> {
+    const bool mixed = useFp16 && g.framegenMixed;
+    if (mixed) LOGI("Mixed precision: beta[4] stays FP32");
+
+    auto loader = [cache, useFp16, useFp32Spirv, mixed, fp32SpirvAvailable](const std::string &name) -> std::vector<uint8_t> {
         // Framegen requests shaders by symbolic name (e.g. "p_mipmaps");
         // we cache them on disk by numeric resource ID. Each of the three
         // sources has its own ID range and on-disk subdirectory, all keyed
         // off the canonical DXBC id via constant offsets.
         uint32_t id = 0;
         ShaderCache source = ShaderCache::Dxbc;
-        if (useFp16) {
+        const bool exact = mixed && (name == "beta[4]" || name == "p_beta[4]");
+        if (exact && fp32SpirvAvailable) {
+            id = shader_name_to_resource_id_fp32_spirv(name);
+            source = ShaderCache::Fp32Spirv;
+        } else if (useFp16 && !exact) {
             id = shader_name_to_resource_id_fp16(name);
             source = ShaderCache::Fp16Spirv;
         } else if (useFp32Spirv) {
@@ -1611,6 +1620,7 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
     if (directWanted()) {
         std::lock_guard<std::mutex> lock(g.mu);
         if (startDirect()) {
+            g.direct.setSharpness(g.sharpness.load(std::memory_order_relaxed));
             const int64_t atNs = std::exchange(g.presentAtNs, 0);
             const int64_t contentNs = std::exchange(g.presentContentNs, 0);
             // Half a refresh early, so that exactly the wanted refresh is the first
@@ -1638,6 +1648,15 @@ void blitOutputToWindow(const AhbImage &out, bool allowGpuPost = true) {
         // The window changed just now. The ways below need the finished frame.
         waitForFramegen();
         g.directFromFramegen = false;
+    }
+    // The direct presenter sharpens by itself.
+    const float sharpness = g.sharpness.load(std::memory_order_relaxed);
+    if (allowGpuPost && sharpness > 0 && !g.hdr && !gpuWantsPostLsfg() &&
+            ensureGpuPostImage(out.extent.width, out.extent.height) &&
+            g.gpuPost.process(g.vk, out, g.gpuPostImage,
+                {.method = 1, .sharpness = sharpness, .strength = sharpness})) {
+        blitOutputToWindow(g.gpuPostImage, false);
+        return;
     }
     if (kEnableWsiSwapchain && !cpuPostActive && g.vk.hasSwapchain
             && !g.swap.disabledForSession) {
@@ -2565,6 +2584,7 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     g.multiplier = totalMult - 1;  // generationCount = N extra frames per pair
     g.performanceMode = cfg.performance;
     g.framegenFp16 = cfg.framegenFp16;
+    g.framegenMixed = cfg.framegenMixed;
     g.hdr = cfg.hdr;
     g.antiArtifacts.store(cfg.antiArtifacts, std::memory_order_relaxed);
     const bool requestedNpu = cfg.npuPostProcessing;
@@ -2989,6 +3009,10 @@ void setBypass(bool bypass) {
 
 void setAntiArtifacts(bool enabled) {
     g.antiArtifacts.store(enabled, std::memory_order_relaxed);
+}
+
+void setSharpness(float amount) {
+    g.sharpness.store(std::clamp(amount, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void setVsyncPeriodNs(int64_t periodNs) {

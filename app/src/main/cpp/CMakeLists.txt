@@ -83,6 +83,7 @@ add_library(lsfg-android SHARED
     framegen_pipeline.cpp
     pattern_pass.cpp
     screen_pattern.cpp
+    sharpen_pass.cpp
     ahb_image_bridge.cpp
     gpu_postprocess.cpp
     lsfg_render_loop.cpp

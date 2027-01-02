@@ -39,7 +39,9 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.CpuPostProcessingPreset
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
+import com.lsfg.android.prefs.Precision
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Right-edge settings drawer for the in-game overlay.
@@ -406,7 +408,7 @@ class SettingsDrawerOverlay(
             NativeBridge.setAntiArtifacts(it)
         })
 
-        // FP16 frame-gen shaders — only show when the GPU supports shaderFloat16
+        // Precision — only show when the GPU supports shaderFloat16
         // and the FP16 SPIR-V cache has been populated (same gate the in-app
         // Params screen uses). Toggling requires a context re-init because
         // shader modules are bound at LSFG_3_X::initialize time, hence the
@@ -416,14 +418,15 @@ class SettingsDrawerOverlay(
             NativeBridge.isFramegenFp16Supported(fp16CacheDir)
         }.getOrDefault(false)
         if (fp16Available) {
-            frameGenSection.addView(switchRow(
-                label = "FP16 frame-gen shaders",
-                initial = initial.framegenFp16,
-            ) {
-                Log.i(TAG, "live: framegenFp16=$it")
-                prefs.setFramegenFp16(it)
-                liveParamsListener?.onParamsChanged()
-            })
+            buildChipControl(
+                frameGenSection,
+                title = ctx.getString(R.string.param_precision),
+                description = ctx.getString(R.string.param_precision_desc),
+                options = Precision.entries.map { it to ctx.getString(it.label) },
+                initial = initial.precision,
+                save = prefs::setPrecision,
+            )
+            frameGenSection.addView(sectionSpacer(10))
         }
 
         frameGenSection.addView(sectionSpacer(8))
@@ -558,6 +561,8 @@ class SettingsDrawerOverlay(
                 }
             })
         })
+        frameGenSection.addView(sectionSpacer(10))
+        buildSharpnessControl(frameGenSection, prefs, initial.sharpness)
 
         panel.addView(divider())
 
@@ -983,6 +988,28 @@ class SettingsDrawerOverlay(
         options: List<Int>,
         initial: Int,
         save: (Int) -> Unit,
+    ) = buildChipControl(
+        parent,
+        title,
+        description,
+        options.map { fps ->
+            fps to if (fps == 0) {
+                ctx.getString(R.string.fps_limit_none)
+            } else {
+                ctx.getString(R.string.fps_limit_value, fps)
+            }
+        },
+        initial,
+        save,
+    )
+
+    private fun <T> buildChipControl(
+        parent: LinearLayout,
+        title: String,
+        description: String,
+        options: List<Pair<T, String>>,
+        initial: T,
+        save: (T) -> Unit,
     ) {
         if (options.isEmpty()) return
 
@@ -995,13 +1022,9 @@ class SettingsDrawerOverlay(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, dp(4))
         }
-        val buttons = options.map { fps ->
+        val buttons = options.map { (_, label) ->
             Button(ctx).apply {
-                text = if (fps == 0) {
-                    ctx.getString(R.string.fps_limit_none)
-                } else {
-                    ctx.getString(R.string.fps_limit_value, fps)
-                }
+                text = label
                 isAllCaps = false
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 background = GradientDrawable().apply {
@@ -1013,14 +1036,14 @@ class SettingsDrawerOverlay(
         }
         var current = initial
         fun paint() = buttons.forEachIndexed { i, button ->
-            val on = options[i] == current
+            val on = options[i].first == current
             button.setTextColor(if (on) COLOR_PANEL_BG else COLOR_ON_SURFACE)
             (button.background as GradientDrawable).setColor(if (on) COLOR_PRIMARY else COLOR_CHIP_BG)
         }
         buttons.forEachIndexed { i, button ->
             button.setOnClickListener {
-                if (options[i] == current) return@setOnClickListener
-                current = options[i]
+                if (options[i].first == current) return@setOnClickListener
+                current = options[i].first
                 paint()
                 save(current)
                 Log.i(TAG, "live: $title=$current")
@@ -1037,6 +1060,39 @@ class SettingsDrawerOverlay(
         paint()
         parent.addView(row)
         parent.addView(note(description))
+    }
+
+    /** Shows on the picture while it is being dragged. */
+    private fun buildSharpnessControl(parent: LinearLayout, prefs: LsfgPreferences, initial: Float) {
+        fun words(percent: Int) = if (percent == 0) ctx.getString(R.string.sharpness_off) else "$percent %"
+        val start = (initial * 100).roundToInt()
+        val value = TextView(ctx).apply {
+            setTextColor(COLOR_PRIMARY)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
+            text = words(start)
+        }
+        parent.addView(sliderRow(ctx.getString(R.string.param_sharpness), value))
+        parent.addView(SeekBar(ctx).apply {
+            max = 20
+            progress = start / 5
+            progressDrawable = buildSeekTrack()
+            thumb = buildSeekThumb()
+            splitTrack = false
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
+                    value.text = words(p * 5)
+                    if (!fromUser) return
+                    prefs.setSharpness(p / 20f)
+                    NativeBridge.setSharpness(p / 20f)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    Log.i(TAG, "live: sharpness=${progress * 5}%")
+                }
+            })
+        })
+        parent.addView(note(ctx.getString(R.string.param_sharpness_desc)))
     }
 
     private fun note(words: String): TextView = TextView(ctx).apply {

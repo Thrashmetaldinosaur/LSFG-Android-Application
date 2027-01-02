@@ -59,6 +59,7 @@ import com.lsfg.android.prefs.GpuPostProcessingStage
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
+import com.lsfg.android.prefs.Precision
 import com.lsfg.android.session.AutoOverlayController
 import com.lsfg.android.session.FpsLimit
 import com.lsfg.android.session.NativeBridge
@@ -69,6 +70,7 @@ import com.lsfg.android.ui.components.SectionHeader
 import com.lsfg.android.ui.components.ToggleRow
 import com.lsfg.android.ui.components.ValueSlider
 import com.lsfg.android.ui.theme.LsfgPrimary
+import kotlin.math.roundToInt
 
 // ----------------------------------------------------------------------------------------
 // Frame generation & pacing — consolidated screen
@@ -230,15 +232,35 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
                     refreshConfigState(prefs)
                 },
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(8.dp))
+            ValueSlider(
+                title = stringResource(R.string.param_sharpness),
+                valueDisplay = if (state.sharpness > 0f) {
+                    "${(state.sharpness * 100).roundToInt()} %"
+                } else {
+                    stringResource(R.string.sharpness_off)
+                },
+                description = stringResource(R.string.param_sharpness_desc),
+                value = state.sharpness,
+                range = 0f..1f,
+                steps = 19,
+                leadingIcon = Icons.Filled.AutoFixHigh,
+                onValueChange = {
+                    prefs.setSharpness(it)
+                    NativeBridge.setSharpness(it)
+                    refreshConfigState(prefs)
+                },
+            )
             if (fp16Available) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                ToggleRow(
-                    icon = Icons.Filled.Memory,
-                    title = stringResource(R.string.param_framegen_fp16),
-                    description = stringResource(R.string.param_framegen_fp16_desc),
-                    checked = state.framegenFp16,
-                    onCheckedChange = {
-                        prefs.setFramegenFp16(it)
+                ChipSelector(
+                    title = stringResource(R.string.param_precision),
+                    description = stringResource(R.string.param_precision_desc),
+                    options = Precision.entries.map { it to stringResource(it.label) },
+                    selected = state.precision,
+                    onSelected = {
+                        prefs.setPrecision(it)
                         refreshConfigState(prefs)
                     },
                 )
@@ -783,6 +805,24 @@ private fun FpsLimitSelector(
     options: List<Int>,
     selected: Int,
     onSelected: (Int) -> Unit,
+) = ChipSelector(
+    title = title,
+    description = description,
+    options = options.map { fps ->
+        fps to if (fps == 0) stringResource(R.string.fps_limit_none)
+        else stringResource(R.string.fps_limit_value, fps)
+    },
+    selected = selected,
+    onSelected = onSelected,
+)
+
+@Composable
+private fun <T> ChipSelector(
+    title: String,
+    description: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelected: (T) -> Unit,
 ) {
     if (options.isEmpty()) return
     Column(
@@ -804,16 +844,11 @@ private fun FpsLimitSelector(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         ) {
-            options.forEach { fps ->
+            options.forEach { (option, label) ->
                 FilterChip(
-                    selected = selected == fps,
-                    onClick = { onSelected(fps) },
-                    label = {
-                        Text(
-                            if (fps == 0) stringResource(R.string.fps_limit_none)
-                            else stringResource(R.string.fps_limit_value, fps),
-                        )
-                    },
+                    selected = selected == option,
+                    onClick = { onSelected(option) },
+                    label = { Text(label) },
                 )
             }
         }

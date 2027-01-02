@@ -1,6 +1,6 @@
 #pragma once
 
-// Made by compile_pattern.sh.
+// Made by compile_shaders.sh.
 
 #include <cstdint>
 

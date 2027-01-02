@@ -100,8 +100,14 @@
     <string name="param_full_res_desc">Sharper on screens with more than 1080 lines, but much slower. When off, the game is captured at 1080 lines and scaled up. Applies to the next session.</string>
     <string name="param_anti_artifacts">Anti-artifacts Mode</string>
     <string name="param_anti_artifacts_desc">Suppress generated frames during very fast camera movement to reduce missing character parts and warping. Off by default.</string>
-    <string name="param_framegen_fp16">FP16 frame-gen shaders</string>
-    <string name="param_framegen_fp16_desc">Use the half-precision shader variants pre-compiled inside Lossless.dll instead of the full-precision DXBC set. Reduces GPU load and memory bandwidth. Quality is virtually identical; falls back to FP32 automatically if anything goes wrong.</string>
+    <string name="param_precision">Precision</string>
+    <string name="param_precision_desc">How exactly frame generation calculates. Light needs the least from the GPU. If you see flicker or spots with it, try Mixed, which keeps one step exact, or go back to Full.</string>
+    <string name="precision_full">Full</string>
+    <string name="precision_mixed">Mixed</string>
+    <string name="precision_light">Light</string>
+    <string name="param_sharpness">Sharpening</string>
+    <string name="param_sharpness_desc">Makes the whole picture crisper, game and generated frames alike. Good for games that run at a low resolution. Leave it off with a CRT or LCD filter, because it makes the lines harsher. Does nothing in HDR mode.</string>
+    <string name="sharpness_off">Off</string>
     <string name="param_npu_post">NPU image enhancement</string>
     <string name="param_npu_post_desc_available">Runs a handcrafted NNAPI graph (unsharp-mask, detail boost, chroma clean, game crisp) entirely on the dedicated accelerator. Device: %1$s</string>
     <string name="param_npu_post_desc_unavailable">Disabled because Android does not report a dedicated NNAPI accelerator. Device: %1$s</string>

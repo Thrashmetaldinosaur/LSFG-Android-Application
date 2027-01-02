@@ -74,7 +74,7 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         jstring cacheDir, jint width, jint height,
         jint multiplier, jfloat flowScale,
         jboolean performance, jboolean hdr,
-        jboolean antiArtifacts, jboolean framegenFp16,
+        jboolean antiArtifacts, jboolean framegenFp16, jboolean framegenMixed,
         jboolean npuPostProcessing, jint npuPreset,
         jint npuUpscaleFactor, jfloat npuAmount,
         jfloat npuRadius, jfloat npuThreshold, jboolean npuFp16,
@@ -106,6 +106,7 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         .hdr = hdr == JNI_TRUE,
         .antiArtifacts = antiArtifacts == JNI_TRUE,
         .framegenFp16 = framegenFp16 == JNI_TRUE,
+        .framegenMixed = framegenMixed == JNI_TRUE,
         .npuPostProcessing = npuPostProcessing == JNI_TRUE,
         .npuPreset = static_cast<int>(npuPreset),
         .npuUpscaleFactor = static_cast<int>(npuUpscaleFactor),
@@ -251,6 +252,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setAntiArtifacts(
         JNIEnv * /*env*/, jobject /*thiz*/, jboolean enabled) {
     lsfg_android::setAntiArtifacts(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsfg_android_session_NativeBridge_setSharpness(
+        JNIEnv * /*env*/, jobject /*thiz*/, jfloat amount) {
+    lsfg_android::setSharpness(amount);
 }
 
 extern "C" JNIEXPORT void JNICALL

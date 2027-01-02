@@ -2,6 +2,7 @@ package com.lsfg.android.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.lsfg.android.R
 
 data class LsfgConfig(
     val dllUri: String?,
@@ -20,15 +21,9 @@ data class LsfgConfig(
     val antiArtifacts: Boolean,
     /** Capture at the full screen resolution instead of at most 1080 lines on the short side. */
     val fullResCapture: Boolean,
-    /**
-     * When true, the render loop loads the precompiled SPIR-V FP16 shader
-     * variants from Lossless.dll (resource IDs 304..351) instead of
-     * translating the DXBC FP32 set (255..302) via dxvk. Requires
-     * `VK_KHR_shader_float16_int8` + `shaderFloat16` on the GPU. The UI
-     * gates this via [NativeBridge.isFramegenFp16Supported] so unsupported
-     * hardware never sees the toggle.
-     */
-    val framegenFp16: Boolean,
+    val precision: Precision,
+    /** 0 = off, see [com.lsfg.android.session.NativeBridge.setSharpness]. */
+    val sharpness: Float,
     val targetPackage: String?,
     val captureSource: CaptureSource,
     val legalAccepted: Boolean,
@@ -89,6 +84,15 @@ enum class OverlayMode(val prefValue: String) {
         fun fromPref(value: String?): OverlayMode =
             values().firstOrNull { it.prefValue == value } ?: DRAWER
     }
+}
+
+/** How exact the numbers in frame generation's shaders are. Needs shaderFloat16, except [FULL]. */
+enum class Precision(val label: Int) {
+    FULL(R.string.precision_full),
+    /** FP16, except for one step: see framegenMixed in lsfg_render_loop.hpp. */
+    MIXED(R.string.precision_mixed),
+    /** FP16. */
+    LIGHT(R.string.precision_light),
 }
 
 enum class CaptureSource(val prefValue: String) {
@@ -195,7 +199,12 @@ class LsfgPreferences(ctx: Context) {
         hdrMode = prefs.getBoolean(KEY_HDR, false),
         antiArtifacts = prefs.getBoolean(KEY_ANTI_ARTIFACTS, false),
         fullResCapture = prefs.getBoolean(KEY_FULL_RES_CAPTURE, false),
-        framegenFp16 = prefs.getBoolean(KEY_FRAMEGEN_FP16, false),
+        precision = when {
+            !prefs.getBoolean(KEY_FRAMEGEN_FP16, false) -> Precision.FULL
+            prefs.getBoolean(KEY_FRAMEGEN_MIXED, false) -> Precision.MIXED
+            else -> Precision.LIGHT
+        },
+        sharpness = prefs.getFloat(KEY_SHARPNESS, 0f).coerceIn(0f, 1f),
         targetPackage = prefs.getString(KEY_TARGET, null),
         captureSource = CaptureSource.fromPref(prefs.getString(KEY_CAPTURE_SOURCE, null)),
         legalAccepted = prefs.getBoolean(KEY_LEGAL, false),
@@ -257,7 +266,11 @@ class LsfgPreferences(ctx: Context) {
     fun setHdr(value: Boolean) = prefs.edit().putBoolean(KEY_HDR, value).apply()
     fun setFullResCapture(value: Boolean) = prefs.edit().putBoolean(KEY_FULL_RES_CAPTURE, value).apply()
     fun setAntiArtifacts(value: Boolean) = prefs.edit().putBoolean(KEY_ANTI_ARTIFACTS, value).apply()
-    fun setFramegenFp16(value: Boolean) = prefs.edit().putBoolean(KEY_FRAMEGEN_FP16, value).apply()
+    fun setPrecision(value: Precision) = prefs.edit()
+        .putBoolean(KEY_FRAMEGEN_FP16, value != Precision.FULL)
+        .putBoolean(KEY_FRAMEGEN_MIXED, value == Precision.MIXED)
+        .apply()
+    fun setSharpness(value: Float) = prefs.edit().putFloat(KEY_SHARPNESS, value.coerceIn(0f, 1f)).apply()
     fun setTargetPackage(pkg: String?) = prefs.edit().putString(KEY_TARGET, pkg).apply()
     fun setCaptureSource(value: CaptureSource) = prefs.edit()
         .putString(KEY_CAPTURE_SOURCE, value.prefValue)
@@ -337,6 +350,8 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FULL_RES_CAPTURE = "full_res_capture"
         private const val KEY_ANTI_ARTIFACTS = "anti_artifacts"
         private const val KEY_FRAMEGEN_FP16 = "framegen_fp16"
+        private const val KEY_FRAMEGEN_MIXED = "framegen_mixed"
+        private const val KEY_SHARPNESS = "sharpness"
         private const val KEY_TARGET = "target_pkg"
         private const val KEY_CAPTURE_SOURCE = "capture_source"
         private const val KEY_LEGAL = "legal_accepted"

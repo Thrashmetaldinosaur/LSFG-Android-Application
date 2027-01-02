@@ -66,6 +66,7 @@ object NativeBridge {
         hdr: Boolean,
         antiArtifacts: Boolean,
         framegenFp16: Boolean,
+        framegenMixed: Boolean,
         npuPostProcessing: Boolean,
         npuPreset: Int,
         npuUpscaleFactor: Int,
@@ -99,8 +100,8 @@ object NativeBridge {
      *  - The DLL extraction step has populated `<cacheDir>/fp16/` with the
      *    49 SPIR-V FP16 shader variants from Lossless.dll resource IDs 304..351.
      *
-     * The UI uses this to grey out the "FP16 frame-gen shaders" toggle on
-     * unsupported hardware or before the user has picked a DLL. Cheap to
+     * The UI uses this to offer [com.lsfg.android.prefs.Precision] only on
+     * supported hardware or before the user has picked a DLL. Cheap to
      * call (single VkInstance create + feature query, no device created).
      */
     external fun isFramegenFp16Supported(cacheDir: String): Boolean
@@ -187,6 +188,9 @@ object NativeBridge {
 
     /** Enables the native high-motion artifact suppression guard. */
     external fun setAntiArtifacts(enabled: Boolean)
+
+    /** Sharpens every frame on its way to the screen: 0 not at all, 1 the most. Applies at once. */
+    external fun setSharpness(amount: Float)
 
     /**
      * Reports the overlay display's vsync period to the native pacing loop

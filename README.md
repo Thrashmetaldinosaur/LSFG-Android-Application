@@ -47,6 +47,11 @@ generated frames into a system overlay sitting on top of the target game.
 - **Straight walls in 2D games**: with such a filter on, where the whole picture
   scrolls as one piece, the app uses that exact movement instead of LSFG's guess,
   which bends walls and floors made of repeating lines.
+- **Precision**: Full, Mixed or Light. Light uses the FP16 shaders in `Lossless.dll`, which
+  need less from the GPU. Mixed keeps the shader `beta[4]` exact, an idea from
+  [PocketFG](https://github.com/migueltltp/PocketFG).
+- **Sharpening** (off by default): done while the frame is written to the screen buffer, in
+  place of the plain copy. Based on the idea of AMD's FidelityFX CAS.
 - **Live re-init** on parameter change, serialized so concurrent slider
   releases don't drop the session.
 

@@ -9,6 +9,7 @@ import com.lsfg.android.prefs.GpuPostProcessingStage
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
+import com.lsfg.android.prefs.Precision
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -32,7 +33,8 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         hdrMode = false,
         antiArtifacts = false,
         fullResCapture = false,
-        framegenFp16 = false,
+        precision = Precision.FULL,
+        sharpness = 0f,
         targetPackage = null,
         captureSource = CaptureSource.MEDIA_PROJECTION,
         legalAccepted = false,

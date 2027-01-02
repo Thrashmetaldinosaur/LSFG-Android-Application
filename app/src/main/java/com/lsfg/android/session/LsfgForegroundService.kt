@@ -24,6 +24,7 @@ import com.lsfg.android.benchmark.BenchmarkController
 import com.lsfg.android.benchmark.BenchmarkLogWriter
 import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
+import com.lsfg.android.prefs.Precision
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -340,7 +341,10 @@ class LsfgForegroundService : Service() {
         // Apply persisted LSFG on/off preference before the first frame is captured. The drawer
         // toggle persists `lsfgEnabled`; we mirror that into the bypass path (lsfgEnabled=false ⇒
         // bypass=true ⇒ raw passthrough).
-        val persistedLsfgEnabled = com.lsfg.android.prefs.LsfgPreferences(this).load().lsfgEnabled
+        val persisted = LsfgPreferences(this).load()
+        runCatching { NativeBridge.setSharpness(persisted.sharpness) }
+            .onFailure { LsfgLog.w(TAG, "initial setSharpness failed", it) }
+        val persistedLsfgEnabled = persisted.lsfgEnabled
         if (!persistedLsfgEnabled) {
             cap?.frameGenBypass = true
             runCatching { NativeBridge.setBypass(true) }
@@ -405,7 +409,8 @@ class LsfgForegroundService : Service() {
                         performance = cfg.performanceMode,
                         hdr = cfg.hdrMode,
                         antiArtifacts = cfg.antiArtifacts,
-                        framegenFp16 = cfg.framegenFp16,
+                        framegenFp16 = cfg.precision != Precision.FULL,
+                        framegenMixed = cfg.precision == Precision.MIXED,
                         npuPostProcessing = cfg.npuPostProcessingEnabled,
                         npuPreset = cfg.npuPostProcessingPreset.nativeValue,
                         npuUpscaleFactor = cfg.npuUpscaleFactor,
@@ -725,7 +730,8 @@ class LsfgForegroundService : Service() {
                         performance = cfg.performanceMode,
                         hdr = cfg.hdrMode,
                         antiArtifacts = cfg.antiArtifacts,
-                        framegenFp16 = cfg.framegenFp16,
+                        framegenFp16 = cfg.precision != Precision.FULL,
+                        framegenMixed = cfg.precision == Precision.MIXED,
                         npuPostProcessing = cfg.npuPostProcessingEnabled,
                         npuPreset = cfg.npuPostProcessingPreset.nativeValue,
                         npuUpscaleFactor = cfg.npuUpscaleFactor,

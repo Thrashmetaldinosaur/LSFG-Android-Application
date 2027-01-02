@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.lsfg.android.prefs.LsfgPreferences
+import com.lsfg.android.prefs.Precision
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.CpuPostProcessingPreset
 import com.lsfg.android.session.NativeBridge
@@ -140,7 +141,7 @@ object BenchmarkController {
         val savedFlowScale = originalConfig.flowScale
         val savedPerformance = originalConfig.performanceMode
         val savedAntiArtifacts = originalConfig.antiArtifacts
-        val savedFramegenFp16 = originalConfig.framegenFp16
+        val savedPrecision = originalConfig.precision
         val savedNpuEnabled = originalConfig.npuPostProcessingEnabled
         val savedNpuPreset = originalConfig.npuPostProcessingPreset
         val savedCpuEnabled = originalConfig.cpuPostProcessingEnabled
@@ -181,7 +182,7 @@ object BenchmarkController {
 
             for (precision in precisionModes) {
                 if (cancelRequested) break
-                prefs.setFramegenFp16(precision.nativeFp16Flag)
+                prefs.setPrecision(if (precision.nativeFp16Flag) Precision.LIGHT else Precision.FULL)
                 Log.i(TAG, "switching to precision=${precision.label}")
 
                 for (mult in BenchmarkConfig.MULTIPLIERS) {
@@ -271,7 +272,7 @@ object BenchmarkController {
                 prefs.setFlowScale(savedFlowScale)
                 prefs.setPerformance(savedPerformance)
                 prefs.setAntiArtifacts(savedAntiArtifacts)
-                prefs.setFramegenFp16(savedFramegenFp16)
+                prefs.setPrecision(savedPrecision)
                 prefs.setNpuPostProcessingEnabled(savedNpuEnabled)
                 prefs.setNpuPostProcessingPreset(savedNpuPreset)
                 prefs.setCpuPostProcessingEnabled(savedCpuEnabled)

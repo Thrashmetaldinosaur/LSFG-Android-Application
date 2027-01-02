@@ -51,6 +51,9 @@ struct RenderLoopConfig {
     // extraction step. The render loop transparently falls back to the FP32
     // path when either prerequisite is missing.
     bool framegenFp16;
+    // With framegenFp16: the shader beta[4] stays FP32, like in the "Hybrid" mode of
+    // PocketFG (github.com/migueltltp/PocketFG).
+    bool framegenMixed;
     bool npuPostProcessing;
     int npuPreset;        // see NpuPreset: 0 off, 1 sharpen, 2 detail boost, 3 chroma clean, 4 game crisp
     int npuUpscaleFactor; // 1 or 2
@@ -135,6 +138,9 @@ void setBypass(bool bypass);
 
 // Toggle suppression of generated frames for high-delta frame pairs.
 void setAntiArtifacts(bool enabled);
+
+// Sharpens every frame on its way to the screen: 0 not at all, 1 the most.
+void setSharpness(float amount);
 
 // Report the display's vsync period in nanoseconds (e.g. 16_666_666 for a
 // 60 Hz display, 8_333_333 for 120 Hz). When set to a positive value the
