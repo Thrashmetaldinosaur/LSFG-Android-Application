@@ -80,6 +80,9 @@ public:
         }
     }
 
+    // The next frames pay for setting something up: learn from the ones after them.
+    void onSetup() { warmup_ = 0; needCount_ = 0; }
+
     // Content time of the last capture given to plan().
     int64_t contentTime() const { return content_; }
 

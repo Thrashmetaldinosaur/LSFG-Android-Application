@@ -2155,7 +2155,7 @@ void workerThread() {
         }
         if (runFramegen) {
             try {
-                g.framegen->present(g.multiplier);
+                if (g.framegen->present(g.multiplier)) g.scheduler.onSetup();
             } catch (const std::exception &e) {
                 const char *what = e.what() != nullptr ? e.what() : "(null)";
                 LOGE("presentContext threw: %s", what);

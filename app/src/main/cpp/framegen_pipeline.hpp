@@ -41,8 +41,9 @@ public:
     // Needed once before present() with this number. Throws.
     virtual void prepare(int generated) = 0;
 
-    // Submits the work, without waiting for it. Throws.
-    virtual void present(int generated) = 0;
+    // Submits the work, without waiting for it. Throws. True when something had to be set
+    // up for it first, so that this frame is late.
+    virtual bool present(int generated) = 0;
     virtual void waitIdle() = 0;
 };
 

@@ -156,7 +156,7 @@ public:
         levels_[static_cast<size_t>(generated)] = std::move(level);
     }
 
-    void present(int generated) override {
+    bool present(int generated) override {
         const bool restarted = updatePattern();
         prepare(generated);
         Level &level = *levels_.at(static_cast<size_t>(generated));
@@ -205,6 +205,7 @@ public:
         }
         if (looking) finder_->copied(s.fences.front());
         ++presents_;
+        return restarted;
     }
 
     void waitIdle() override { vkDeviceWaitIdle(vk_.device.handle()); }
