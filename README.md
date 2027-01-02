@@ -1,342 +1,103 @@
-# LSFG-Android-Application
+# LSFG Android — actively developed fork
 
-The Android app that drives the patched [`lsfg-vk-android`](../lsfg-vk-android/)
-framegen library. It picks up a user-supplied `Lossless.dll`, extracts the
-SPIR-V shaders on-device, captures the screen via `MediaProjection`, runs
-Lossless Scaling frame generation on the captured stream, and composites the
-generated frames into a system overlay sitting on top of the target game.
+**Lossless Scaling frame generation for Android, focused on real-world gaming, live controls, and smoother high-refresh-rate output.**
 
-> [!NOTE]
-> Sideload-only. End-to-end frame generation works on Adreno 7xx-class GPUs
-> and newer (Snapdragon 8 Gen 2 / Gen 3 / Gen 4 verified). Older Adreno and
-> most Mali devices are missing `VK_EXT_robustness2` and fall back to
-> capture-only mirror mode (the overlay still shows the game, no
-> interpolation).
+This is my ongoing fork of **LSFG Android**. I'm using it to experiment with and improve Android frame generation, with a particular focus on usability, frame pacing, and rooted devices. The goal is to make it easy to enable LSFG on the app you're already using, without interrupting gameplay or repeatedly configuring target applications.
 
-## Latest showcase — Conker: Live & Reloaded (January 2027)
+This is a community development project, **not an official Lossless Scaling release**. I hope to propose improvements back upstream where appropriate. The fork is still evolving, and not every feature or device is guaranteed to work.
 
-[![Watch Conker: Live & Reloaded running with LSFG Android on a Retroid Pocket Nova](https://img.youtube.com/vi/e5hUBkd8RfY/hqdefault.jpg)](https://youtu.be/e5hUBkd8RfY)
+## Latest demonstration: Conker at 120 FPS
 
-**[Watch the full video demonstration on YouTube](https://youtu.be/e5hUBkd8RfY)**
+[![Conker: Live & Reloaded — LSFG Android live controls and 120 FPS showcase](https://img.youtube.com/vi/e5hUBkd8RfY/hqdefault.jpg)](https://youtu.be/e5hUBkd8RfY)
 
-This demonstration shows the latest LSFG Android fork running **Conker: Live & Reloaded** through **hakuX** on a **Retroid Pocket Nova**, using the device's **Standard performance profile**. The game is configured at **2× resolution** with **FXAA anti-aliasing enabled**.
+**[Watch the full gameplay and live-controls demonstration](https://youtu.be/e5hUBkd8RfY)**
 
-- **60 FPS source → approximately 120 FPS total output** with LSFG frame generation enabled. The on-screen HUD shows approximately `real 60.0 fps · total 120.0 fps` during gameplay. This is a demonstration on one game/device, not a performance guarantee across devices.
-- **High-fidelity gameplay with minimal visible stuttering** in this test. The uploaded video is encoded at 60 FPS, so it cannot reproduce 120 Hz motion; look at the on-screen real/total FPS counter. Recording overhead can introduce dips.
-- **Live in-game controls:** the updated side drawer can be opened without leaving the game, including **LSFG Frame Gen**, **Performance mode**, **HDR mode**, **Anti-artifacts**, **Automatic multiplier**, and frame-rate limits. The drawer leaves the running game visible on the right.
-- **Foreground-app workflow in this build:** toggle LSFG from Android Quick Settings while a game or app is already running. No restart or manual target-app selection in LSFG Android is needed for this workflow; it applies to the currently running app.
-- **Root recommended for this fork's intended experience:** this showcase uses a rooted device, and the current development effort is built around rooted-device functionality. The older MediaProjection-based and compatibility details further below are implementation notes, not proof that every feature works without root.
+The January 2027 video shows *Conker: Live & Reloaded* on **hakuX**, running on a **Retroid Pocket Nova** with the **Standard** performance profile.
 
-The clip visibly demonstrates the in-game **side-panel layout** and the **real vs total FPS** overlay. These are distinct from the 60 FPS video encoding rate.
+| Setting | Demonstrated configuration |
+| --- | --- |
+| Game / emulator | Conker: Live & Reloaded / hakuX |
+| Device | Retroid Pocket Nova |
+| Performance profile | Standard |
+| Internal resolution | 2× |
+| Anti-aliasing | FXAA enabled |
+| Game frame rate | ~60 FPS |
+| LSFG output counter | ~120 FPS total |
 
-> [!NOTE]
-> This section documents the demonstrated state of the fork as of January 2, 2027. Some older architecture and UX descriptions below refer to earlier capture, overlay, and target-selection flows and should not be interpreted as a current setup tutorial for the root-focused build.
+The overlay reports approximately **60 real FPS → 120 total FPS**, with little to no visible stuttering in this particular run at the higher-resolution settings. The recording is itself **60 FPS**, so the video cannot convey how 120 Hz motion feels on the device. Look at the on-screen FPS counter for the reported real and generated totals. Recording overhead may introduce occasional dips.
 
-## What's in the box
+## What's different in this fork?
 
-### Capture and overlay
+### Turn LSFG on or off while a game is running
 
-- **MediaProjection capture** through `VirtualDisplay` + `ImageReader`,
-  delivering AHardwareBuffer-backed frames straight into the native render
-  loop.
-- **Overlay host**: `SYSTEM_ALERT_WINDOW` by default, or
-  `TYPE_ACCESSIBILITY_OVERLAY` when the user enables `LsfgAccessibilityService`.
-  The accessibility-overlay path is the recommended opt-in for OEMs with
-  strict untrusted-touch filters or aggressive background killers.
-- **TextureView output** with a Vulkan swapchain composition path on top of
-  the CPU-blit fallback.
-- **Touch passthrough at full opacity** via an empty `TOUCHABLE_INSETS_REGION`
-  rather than `FLAG_NOT_TOUCHABLE` (which AOSP would clamp to 0.8 alpha).
-- **Rotation- and immersive-mode-aware** overlay placement and re-layout.
+The latest workflow is built around **the currently running foreground app**:
 
-### Frame generation
+- Open Android **Quick Settings** and toggle LSFG while you're already in a game.
+- **No game restart** is needed just to toggle frame generation.
+- **No manual target-app selection** is needed for this foreground-app workflow.
+- LSFG works with the current app rather than requiring a separate app-picking step.
 
-- **LSFG_3_1 / LSFG_3_1P** running on framegen's internal Vulkan device,
-  fed AHardwareBuffers shared from the app's session.
-- **Multiplier** 2× to 8×.
-- **Flow scale** 0.25 to 1.0.
-- **Performance mode**, **HDR mode**, **anti-artifacts**, **bypass**.
-- **Live re-init** on parameter change, serialized so concurrent slider
-  releases don't drop the session.
+### Updated in-game side panel
 
-### Pacing
+The redesigned drawer lets you adjust LSFG without leaving gameplay. The showcase demonstrates the side panel over Conker, with the game still visible alongside the controls.
 
-- **Vsync alignment** with configurable slack and per-slot budget.
-- **Pacing presets** for common targets, plus a manual target FPS cap.
-- **Queue depth**, **EMA alpha** for jitter smoothing, outlier rejection.
-- **Frame graph HUD** with frame-time graph and a `real X fps / total Y fps`
-  counter (`total = capture × multiplier` when active, `total = capture` when
-  bypassed or framegen failed to initialize).
+Visible controls include **LSFG Frame Gen**, **Performance mode**, **HDR mode**, **Anti-artifacts**, and **Automatic multiplier**. The FPS HUD distinguishes **real** frames from **total** output frames.
 
-### UX
+### Frame pacing and high-fidelity testing
 
-- **First-launch tutorial** — multi-step walkthrough with screenshots covering
-  Accessibility setup (LSFG Touch Passthrough service, the Restricted-Settings
-  unblock that sideloaded apps need on Android 13+) and the in-game overlay
-  menu. Gated on a one-time preference so it doesn't replay every launch.
-- **Settings drawer** in-game, with two entry modes (icon-button or edge-swipe)
-  and four selectable edges. The collapsed strip is narrow and lets touches
-  pass through to the game; swipe inward to expand.
-- **Automatic per-app overlay** — pick target apps and the overlay arms when
-  one of them comes to the foreground.
-- **Draggable launcher dot** with edge snapping.
-- **Crash reporter** capturing both Java/Kotlin uncaught exceptions and native
-  signals (SIGSEGV, SIGABRT, ...) with stack-walking. Surfaces a one-shot
-  dialog on the next launch with a one-tap share intent for bug reports.
+A big focus is generating smoother output from a stable base frame rate, rather than chasing a higher number on the counter alone. The Conker demo is one example of approximately **60 → 120 FPS** while keeping the game at **2× resolution with FXAA**.
 
-### Capture sources
+Results depend on hardware, game, emulator, configuration, and capture conditions. Generated frames are not additional game simulation frames and do not reduce the underlying game-input latency to that of native 120 FPS.
 
-- **MediaProjection** — always used for the visible frames. Consent prompt
-  on every session start. This is the default source.
-- **Shizuku metrics mode** — still uses MediaProjection for the visible video
-  path. In parallel, Shizuku binds a user service for the selected target UID
-  and provides a privileged timing-only side channel that's fed to native via
-  `reportShizukuTiming` for pacing decisions. Shizuku buffers are never made
-  visible, so a broken or black privileged buffer cannot blackout the
-  overlay.
-
-## Architecture
-
-### Session flow
-
-The critical sequence in `LsfgForegroundService.handleStart`:
-
-1. Start the foreground service with type `mediaProjection|specialUse` and
-   post the persistent notification **first** (FGS rules).
-2. Acquire the `MediaProjection` token from the consent intent that
-   `MainActivity` collected.
-3. `OverlayManager.show()` adds the overlay view via `WindowManager`.
-4. **Wait for `onSurfaceReady` before starting capture.** Surface creation is
-   async; launching the target app before the surface is valid leaves the
-   overlay empty on PowerVR and some OEMs.
-5. Start `CaptureEngine` (MediaProjection → VirtualDisplay → ImageReader →
-   AHardwareBuffer) and, when enabled, `ShizukuCaptureEngine` for the
-   privileged timing side channel. Then launch the target app via
-   `Intent.ACTION_MAIN` and re-assert z-order.
-
-Surface lifecycle is event-driven: `onSurfaceReady(surface, w, h)` can fire
-multiple times (orientation / immersive changes), and the service coalesces
-duplicate events using `lastSurface` / `lastSurfaceW` / `lastSurfaceH`
-identity checks to avoid retargeting the VirtualDisplay onto an identical
-Surface (which freezes the overlay on PowerVR).
-
-### JNI ↔ native
-
-All JNI lives in `session/NativeBridge.kt` ↔ `cpp/lsfg_jni.cpp`. The native
-entry points are a thin shim over `cpp/lsfg_render_loop.cpp`, which owns a
-worker thread and:
-
-- holds a persistent `VulkanSession` (our own device, managed through a
-  per-session `VolkDeviceTable` so framegen's internal `volkLoadDevice`
-  doesn't clobber our function pointers);
-- imports each `ImageReader` AHardwareBuffer into our session, performs a
-  `FOREIGN_EXT` queue-family ownership transfer, and hands it to framegen via
-  `LSFG_3_1::createContextFromAHB` so both devices read the same AHB
-  (Adreno/Mali drivers refuse `vkGetMemoryFdKHR` on AHB-imported memory,
-  which is why the FD path from upstream is unusable here);
-- runs `presentContext`, syncs across devices via `LSFG_3_1::waitIdle()`
-  (Vulkan defines no cross-device semaphore), and delivers each output AHB
-  to the overlay's `ANativeWindow`.
-
-### Re-init coordination
-
-Live parameter changes from the settings drawer require a full native context
-rebuild (`destroyContext` → `initContext`). `LsfgForegroundService` serializes
-these through `reinitInFlight` / `reinitRequested` flags:
-
-- Only one re-init runs at a time.
-- A change during an in-flight re-init sets `reinitRequested` and the worker
-  re-runs once done, picking up the freshest preferences. Without this,
-  mid-re-init changes were silently dropped.
-- `shuttingDown` is set in `onDestroy` and future re-init requests are
-  dropped; `onDestroy` waits up to 1.5 s for an in-flight re-init before
-  calling `shutdownRenderLoop()` to avoid racing `destroyContext` against a
-  worker that is still starting up.
-
-Anything that does **not** need a Vulkan rebuild (bypass, anti-artifacts,
-vsync period, pacing tunables, Shizuku timing) has a dedicated hot-apply JNI
-entry — preferred whenever possible. Only parameters that change Vulkan
-allocations bump the full re-init path.
-
-### Overlay and touch passthrough
-
-`OverlayManager` does **not** set `FLAG_NOT_TOUCHABLE` because AOSP clamps
-`TYPE_APPLICATION_OVERLAY` to 0.8 alpha when that flag is set. Instead an
-empty `TOUCHABLE_INSETS_REGION` tells `InputDispatcher` no pixel is touchable,
-which passes events through at full opacity. When the user enables
-`LsfgAccessibilityService`, the overlay is hosted from the accessibility
-context as `TYPE_ACCESSIBILITY_OVERLAY`, which is more robust against OEM
-background-killers and strict-touch filters. The accessibility service's
-gesture-forwarding implementation is stubbed — only the passthrough and
-z-order wiring is in place.
-
-### Shader pipeline
-
-On first DLL selection: `ShaderExtractor` → native `extractShaders` →
-`android_shader_loader.cpp` parses the PE via `pe-parse`, translates each
-DXBC resource via DXVK's `dxbc` library, and writes one `.spv` per resource
-ID into `filesDir/spirv/`. Then `probeShaders` runs a headless Vulkan 1.1
-device and calls `vkCreateShaderModule` on every blob to catch driver
-rejection before the full pipeline is attempted. The `Lossless.dll` copy is
-deleted after extraction.
+## Requirements and getting started
 
 > [!IMPORTANT]
-> Do not commit the DLL or extracted SPIR-V. This app is sideload-only and
-> the DLL is not redistributable.
+> **This fork is developed primarily around rooted Android devices.** Root is recommended for the intended experience showcased here. Do not assume identical features or performance on an unrooted device. **Sideload only**; this is not a Play Store application.
 
-## Project layout
+1. Use a compatible Android device with suitable Vulkan hardware support. Recent Adreno devices are the primary known-good hardware family in the existing implementation notes.
+2. Obtain or build an APK from this project. There is **no bundled commercial Lossless Scaling DLL**.
+3. Supply your own **`Lossless.dll` from a legitimately purchased Steam copy of Lossless Scaling** when the application requests it.
+4. Grant the Android permissions required by your build and capture/overlay configuration. Root-related setup may differ by build.
+5. Launch a game, use the current foreground-app workflow, and enable or disable LSFG from Quick Settings. Open the in-game controls to tune settings and monitor FPS.
 
-```
-LSFG-Android-Application/                       # Android Studio project root
-  app/
-    src/main/
-      java/com/lsfg/android/
-        ui/                         # Compose screens + navigation
-                                    #   MainActivity, LsfgNavHost, HomeScreen,
-                                    #   ParamsScreen, DllPickerScreen,
-                                    #   AppPickerScreen, AutomaticOverlayScreen,
-                                    #   TutorialScreen, ProjectionRequestActivity,
-                                    #   LegalScreen, theme/, components
-        session/                    # Foreground service, overlay, capture,
-                                    #   accessibility, settings drawer,
-                                    #   crash reporter, JNI bridge
-        prefs/                      # SharedPreferences-backed config + enums
-                                    #   (CaptureSource, OverlayMode, DrawerEdge,
-                                    #   NpuPostProcessingPreset, etc.)
-        LsfgApplication.kt
-        FeatureFlags.kt, AppIconLoader.kt
-      aidl/com/lsfg/android/shizuku/   # Shizuku user-service AIDL
-      cpp/                          # JNI + CMake — pulls in
-                                    #   ../../../../../lsfg-vk-android/framegen/
-        lsfg_jni.cpp                # JNI entry points
-        lsfg_render_loop.cpp        # Worker thread, framegen wiring, presentation
-        android_vk_session.cpp      # Persistent Vulkan device + VolkDeviceTable
-        android_vk_probe.cpp        # Headless Vulkan smoke test for shaders
-        android_shader_loader.cpp   # DXBC -> SPIR-V extraction + name->id map
-        ahb_image_bridge.cpp        # AHardwareBuffer <-> VkImage import
-        nnapi_npu.cpp               # NNAPI runtime wrapper
-        nnapi_postprocess.cpp       # NPU post-processing stage
-        gpu_postprocess.cpp         # GPU post-processing stage
-        cpu_postprocess.cpp         # CPU enhancement stage
-        crash_reporter.cpp          # Native signal handlers + ring log
-        unicode_minimal.cpp         # String utilities
-        CMakeLists.txt
-      res/                          # strings, themes, drawables (tutorial
-                                    #   step images, launcher icon),
-                                    #   accessibility + data-extraction XML
-      AndroidManifest.xml
-    build.gradle.kts
-  settings.gradle.kts
-  build.gradle.kts
-  gradle.properties
+**Compatibility caveat:** The underlying code also contains older MediaProjection and optional accessibility/Shizuku paths. The latest root-focused workflow, device coverage, and permission behavior are still being iterated on; the video demonstrates one working configuration rather than a universal installation guarantee.
+
+### Build from source
+
+The repository is an Android Studio / Gradle project. With the required Android SDK, JDK, NDK, CMake, and companion native frame-generation sources available:
+
+```bash
+./gradlew :app:assembleDebug
 ```
 
-## Build
+The debug APK is normally generated at `app/build/outputs/apk/debug/`. The native source and toolchain requirements are described in [technical notes](docs/TECHNICAL_NOTES.md). A successful build also depends on the external native dependencies being present.
 
-```sh
-cd LSFG-Android-Application        # this directory
-./gradlew :app:assembleDebug         # or :app:assembleRelease
-```
+## Current priorities
 
-The APK lands in `app/build/outputs/apk/debug/`. Install with `adb install`.
+- More consistent **frame pacing** and fewer visible stutters.
+- Smoother **live enable/disable** behavior and reliable foreground-app detection.
+- Better **side-panel controls**, overlay behavior, and usability.
+- Continued testing across games, emulators, GPUs, and Android devices.
+- Improving performance and compatibility without compromising image quality.
 
-Toolchain: Android Studio Ladybug+, NDK 27.0.12077973, CMake 3.22.1, JDK 17,
-C++20, Kotlin Compose plugin. ABIs: `arm64-v8a` (production) and `x86_64`
-(emulator only). `minSdk=29` (Android 10), `targetSdk=35` (Android 15).
+**Experimental / not yet complete:** The source contains groundwork for additional GPU, CPU, and NPU post-processing. These are not advertised here as finished user-facing features.
 
-Release signing is driven by `gradle.properties` (`LSFGAndroid_STORE_FILE`,
-`LSFGAndroid_STORE_PASSWORD`, `LSFGAndroid_KEY_ALIAS`,
-`LSFGAndroid_KEY_PASSWORD`). If those properties are absent the release
-build falls back to the debug signing config.
+## Feedback and contributions
 
-## Required device features
+This fork is a work in progress. Game-specific results, bug reports, device/GPU information, and reproducible steps are useful, especially when they include the base FPS, generated FPS, emulator, and settings. Please avoid sharing private information in screenshots or logs.
 
-- **Vulkan 1.2+**.
-- `VK_ANDROID_external_memory_android_hardware_buffer`.
-- `VK_KHR_external_memory` + `VK_KHR_sampler_ycbcr_conversion`.
-- **`VK_EXT_robustness2`** — required by framegen for `nullDescriptor`.
-  Available on recent Adreno (≥ 7xx-class). If absent, the session creates
-  fine but `LSFG_3_1::initialize` throws and the app falls back to
-  capture-only mirror mode.
-- `VK_EXT_queue_family_foreign` — recommended; used for AHB ownership
-  transitions. Falls back to `VK_QUEUE_FAMILY_EXTERNAL` when absent.
+I intend to share improvements with the original project where practical. This repository represents **my ongoing development work**, not an official replacement or a claim about the current maintenance status of upstream.
 
-The app checks for these at startup and surfaces an actionable error if the
-device doesn't support the mandatory ones.
+## Technical background
 
-## Permissions
+The application integrates an Android capture/overlay pipeline with a patched Vulkan LSFG frame-generation library. It also includes controls for pacing, rendering, and overlay presentation. For the deeper architecture, JNI/native paths, permissions, project structure, and historical implementation notes, see **[Technical notes](docs/TECHNICAL_NOTES.md)**.
 
-| Permission | Why |
-|---|---|
-| `SYSTEM_ALERT_WINDOW` | Host the overlay over the target game. |
-| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Run the visible capture path. |
-| `FOREGROUND_SERVICE_SPECIAL_USE` | Run the Shizuku-only timing path without holding a MediaProjection token (subtype: `lsfg_shizuku_capture_pacing`). |
-| `POST_NOTIFICATIONS` | Persistent foreground-service notification. |
-| `BIND_ACCESSIBILITY_SERVICE` (optional) | Host the overlay as `TYPE_ACCESSIBILITY_OVERLAY` — more robust on strict OEMs. |
-| `moe.shizuku.manager.permission.API_V23` (optional) | Shizuku metrics mode. |
-| MediaProjection consent | Granted by the user on every session start. |
+Those notes include earlier workflows and should be cross-checked against current source code; the README above is the high-level description of the fork being showcased.
 
-## Limitations
+## Licensing and attribution
 
-- **No swapchain hooking on non-rooted Android.** Android 12+ blocks loading
-  external code into non-debuggable processes, so this app cannot inject into
-  a target game's Vulkan swapchain. It runs frame generation on a
-  `MediaProjection` capture instead.
-- **MediaProjection adds latency** (~50–80 ms typical, plus the cost of the
-  CPU blit when the swapchain output path is unavailable).
-- **Google Play policy.** `SYSTEM_ALERT_WINDOW` + screen capture +
-  `AccessibilityService` together violate Play policy. This app is
-  distributable only as a sideloaded APK.
-- **User-supplied `Lossless.dll`.** The user must own a legitimate Steam copy
-  and provide the DLL via the Storage Access Framework on first launch.
-- For the full-quality on-GPU experience as on Linux, a Magisk module that
-  installs a Vulkan implicit layer into `/system/etc/vulkan/implicit_layer.d/`
-  would be the only realistic path. It is not included here.
+This Android application uses the repository's **[Custom License: No Play Store, No Commercial Use](LICENSE)**. Personal non-commercial use and qualifying non-commercial modification/redistribution are subject to that license's terms and attribution requirements; publishing to commercial app marketplaces and commercial use are not permitted.
 
-## TO-DO
+The related patched `lsfg-vk-android` / upstream `lsfg-vk` components have their **own separate license terms**. See their respective license files. **Lossless Scaling and `Lossless.dll` remain the property of their rights holder**; the DLL and extracted proprietary shaders are not included in this repository and must not be redistributed with it.
 
-Work in progress, not yet complete. The native scaffolding is in the tree
-(`cpu_postprocess.cpp`, `gpu_postprocess.cpp`, `nnapi_npu.cpp`,
-`nnapi_postprocess.cpp`) but the corresponding settings UI is currently
-hidden because the pipelines still need to be wired up and tuned end-to-end:
-
-- **NPU post-processing** via NNAPI (planned presets: sharpen, detail boost,
-  chroma clean, game crisp). Requires NNAPI hardware acceleration on the
-  device.
-- **GPU post-processing** stage (upscaling / image-blit pass on top of the
-  framegen output).
-- **CPU post-processing** kernels (LUT, vibrance, saturation, vignette).
-- **Zero-copy output blit**: the swapchain output path covers most cases,
-  but the CPU-blit fallback could be replaced with a direct AHB-to-AHB
-  import for energy efficiency.
-
-## License
-
-This app — that is, everything inside the `LSFG-Android-Application/` directory — is
-released under a **Custom License: No Play Store, No Commercial Use**. See
-[`LICENSE`](LICENSE) in this directory for the full terms. In short:
-
-- **Personal, non-commercial use** is permitted.
-- **Modification and redistribution** in source or binary form are permitted
-  for non-commercial purposes, provided the license text is reproduced and
-  attribution is preserved.
-- **Publishing on Google Play, the App Store, or any other commercial /
-  curated mobile application marketplace is NOT permitted.** The app is
-  sideload-only by design and by license.
-- **Commercial use is NOT permitted** — no paid distribution, no paid
-  bundling, no paid services, no monetization (ads, paywalls, sponsorships,
-  donation walls inside the app).
-- The app does not bundle `Lossless.dll` or any extracted Lossless Scaling
-  shaders, and redistributing it together with such proprietary assets is
-  not permitted under this license.
-
-The patched [`lsfg-vk-android`](../lsfg-vk-android/) submodule one directory
-above is licensed separately under the **MIT License** (inherited from
-upstream `lsfg-vk`). See [`../lsfg-vk-android/LICENSE.md`](../lsfg-vk-android/LICENSE.md).
-The repository root is also MIT, scoped to its top-level files only — see
-[`../LICENSE`](../LICENSE) and [`../README.md`](../README.md).
-
-`Lossless.dll` is **not** part of this project. It is the property of its
-copyright holder (THS / Lossless Scaling). This project does not distribute,
-redistribute, or bundle any part of `Lossless.dll`. Users must provide their
-own copy from a legitimately purchased Steam license.
+This fork builds on earlier LSFG Android and `lsfg-vk` work. Credit and licensing from those projects remain applicable.
