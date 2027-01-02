@@ -2310,8 +2310,8 @@ void workerThread() {
                         / static_cast<double>(capHz);
                     if (rawNs < capFloorNs) rawNs = capFloorNs;
                 }
-                smoothIntervalNs = std::max(captureRate.intervalNs() > 0
-                    ? static_cast<double>(captureRate.intervalNs()) : emaNs, minNs);
+                const int64_t averageNs = captureRate.intervalNs(g.scheduler.period());
+                smoothIntervalNs = std::max(averageNs > 0 ? static_cast<double>(averageNs) : emaNs, minNs);
 
                 // Anti-jitter gate disabled: on at least one device pairing
                 // (Adreno 840 + Shizuku capture service on Snapdragon) the
@@ -2346,7 +2346,7 @@ void workerThread() {
                     suppressGeneratedFrames ? 0 : static_cast<int>(outputs.size());
                 const std::vector<int64_t> at = g.scheduler.plan(
                     pendingFrame.captureTimestampNs, generated,
-                    static_cast<int64_t>(smoothIntervalNs));
+                    static_cast<int64_t>(smoothIntervalNs), captureRate.regular(g.scheduler.period()));
                 bool first = true;
                 for (int i = 0; i <= generated; ++i) {
                     // No plan yet: as soon as possible, until the first timings are in.
@@ -2457,7 +2457,7 @@ void workerThread() {
             prof.blitNs     += blitWorkNsThisFrame;
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
             prof.samples++;
-            const int64_t typicalNs = captureRate.typicalNs();
+            const int64_t typicalNs = captureRate.typicalNs(g.scheduler.period());
             if (g.autoMultiplier && timed && typicalNs > 0 && !suppressGeneratedFrames) {
                 const int64_t framegenNs =
                     std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();

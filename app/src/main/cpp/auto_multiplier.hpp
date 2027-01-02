@@ -17,9 +17,12 @@ public:
     // `skipped`: captures thrown away since the last call. They count as frames,
     // or falling behind would look like a slower game.
     void add(int64_t captureNs, int skipped) {
-        if (count_ > 0) {
+        if (count_ == 1 && !started_) {
+            // The very first capture shows whatever was on screen, not a new frame.
+            started_ = true;
+        } else if (count_ > 0) {
             const int64_t interval = (captureNs - last_) / (skipped + 1);
-            const int64_t average = intervalNs();
+            const int64_t average = count_ <= kMinimum ? 0 : trimmedMean();
             const bool differs = average > 0 &&
                 (interval > average * 8 / 5 || interval * 8 / 5 < average);
             // A few in a row: the game changed its rate, so start over.
@@ -30,33 +33,66 @@ public:
             count_ = 1;
             intervals_[0] = 0;
             unlike_ = 0;
+            started_ = false;
         }
         last_ = captureNs;
     }
 
-    // 0 until there are enough frames. A gap of two frames counts as two: the game
-    // skipped one, and its rhythm goes on as before.
-    int64_t intervalNs() const {
-        if (count_ <= kMinimum) return 0;
+    // 0 for the first two frames. A gap of two frames counts as two: the game
+    // skipped one, and its rhythm goes on as before. Other long gaps are left out if
+    // the game is regular.
+    int64_t intervalNs(int64_t periodNs) const {
+        if (count_ <= 2) return 0;
+        if (count_ <= kMinimum) return median();
+        const bool pauses = regular(periodNs);
         const double typical = static_cast<double>(trimmedMean());
         int64_t sum = 0, frames = 0;
         for (size_t i = first(); i < filled(); ++i) {
-            sum += intervals_[i];
             // Above 1.75 and not 1.5: 60 fps on 120 Hz gives 3 + 1 refreshes for a late frame.
-            frames += std::max<int64_t>(1, static_cast<int64_t>(intervals_[i] / typical + 0.25));
+            const auto n = std::max<int64_t>(1, static_cast<int64_t>(intervals_[i] / typical + 0.25));
+            if (pauses && std::abs(static_cast<double>(intervals_[i]) - static_cast<double>(n) * typical) >
+                              static_cast<double>(periodNs) * 1.25) continue;
+            sum += intervals_[i];
+            frames += n;
         }
-        return sum / frames;
+        return frames > 0 ? sum / frames : 0;
     }
 
-    // Without the shortest and longest sixth: a game that repeats a picture now and
-    // then has not become slower. 0 until there are enough frames.
-    int64_t typicalNs() const { return count_ <= kSettled ? 0 : trimmedMean(); }
+    // Whether nearly all frames come at one distance, apart from a few longer gaps. A
+    // steady rate the display cannot show evenly is off by less than a refresh.
+    bool regular(int64_t periodNs) const {
+        if (count_ <= kMinimum) return false;
+        const int64_t typical = trimmedMean();
+        size_t longer = 0, shorter = 0;
+        for (size_t i = first(); i < filled(); ++i) {
+            if (intervals_[i] > typical + periodNs * 5 / 4) ++longer;
+            if (intervals_[i] < typical - periodNs * 5 / 4) ++shorter;
+        }
+        const size_t n = filled() - first();
+        return longer <= n / 3 && shorter <= 1;
+    }
+
+    // For choosing the multiplier. 0 until there are enough frames. A game that repeats
+    // a picture or pauses now and then has not become slower.
+    int64_t typicalNs(int64_t periodNs) const {
+        if (count_ <= kSettled) return 0;
+        return regular(periodNs) ? intervalNs(periodNs) : trimmedMean();
+    }
 
 private:
     size_t filled() const { return std::min(count_, kWindow); }
     // Slot 0 holds no interval until the window wrapped.
     size_t first() const { return count_ > kWindow ? 0 : 1; }
 
+    int64_t median() const {
+        auto sorted = intervals_;
+        const auto begin = sorted.begin() + static_cast<long>(first());
+        const auto middle = begin + static_cast<long>((filled() - first()) / 2);
+        std::nth_element(begin, middle, sorted.begin() + static_cast<long>(filled()));
+        return std::max<int64_t>(1, *middle);
+    }
+
+    // Without the shortest and longest sixth.
     int64_t trimmedMean() const {
         auto sorted = intervals_;
         const size_t n = filled() - first();
@@ -73,6 +109,7 @@ private:
     size_t count_ = 0;
     int64_t last_ = 0;
     int unlike_ = 0;
+    bool started_ = false;
 };
 
 // Picks the multiplier that fills every refresh of the display: on a 120 Hz screen

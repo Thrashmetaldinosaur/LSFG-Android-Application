@@ -45,8 +45,9 @@ public:
         needs_[needCount_++ % kWindow] = need;
         const size_t n = std::min(needCount_, kWindow);
         std::array<int64_t, kWindow> sorted = needs_;
-        // Ignore the slowest ~5 %: a rare hiccup should not delay everything.
-        const size_t idx = n - 1 - n / 20;
+        // Ignore the slowest ~5 %, and one of the first few: a rare hiccup should not
+        // delay everything.
+        const size_t idx = n - 1 - std::max<size_t>(n / 20, n >= 8 ? 1 : 0);
         std::nth_element(sorted.begin(), sorted.begin() + static_cast<long>(idx),
                          sorted.begin() + static_cast<long>(n));
         const int64_t want = sorted[idx];
@@ -83,12 +84,13 @@ public:
     int64_t contentTime() const { return content_; }
 
     // Plans one capture: `generated` interpolated frames, then the real one.
-    // `intervalNs` is the average time between captures. Returns generated + 1
+    // `intervalNs` is the average time between captures, `regular` says that most are
+    // that far apart (see CaptureRate). Returns generated + 1
     // refresh times. 0 means "skip this frame": another one already has that
     // refresh. The real frame is never skipped. Returns an empty vector while the
     // latency is not known yet.
-    std::vector<int64_t> plan(int64_t captureNs, int generated, int64_t intervalNs) {
-        const int64_t sinceLast = advanceContent(captureNs, intervalNs);
+    std::vector<int64_t> plan(int64_t captureNs, int generated, int64_t intervalNs, bool regular) {
+        const int64_t sinceLast = advanceContent(captureNs, intervalNs, regular);
         if (latency_ == 0 || anchor_ == 0) return {};
         const int64_t slots = generated + 1;
         const int64_t base = content_ + latency_;
@@ -110,7 +112,7 @@ public:
 
 private:
     // Moves the content time on to this capture. Returns by how much.
-    int64_t advanceContent(int64_t captureNs, int64_t intervalNs) {
+    int64_t advanceContent(int64_t captureNs, int64_t intervalNs, bool regular) {
         const int64_t previous = content_;
         // Frames may be missing in between. Rounding favours "late" over
         // "missing": a late one is caught up by the next.
@@ -119,12 +121,17 @@ private:
         const int64_t expected = previous + steps * intervalNs;
         const int64_t off = captureNs - expected;
         // A 30 fps film in a 50 fps game changes after 20 or 40 ms in turn: that is
-        // still one steady rhythm.
-        const int64_t tolerance = std::max(period_ * 3 / 2, intervalNs * 6 / 10);
+        // still one steady rhythm. In a regular game, a frame that is so far off is a
+        // pause after which the rhythm starts anew.
+        const int64_t tolerance = regular ? period_ * 5 / 4
+                                          : std::max(period_ * 3 / 2, intervalNs * 6 / 10);
         if (previous == 0 || steps > 4 || std::abs(off) > tolerance) {
             content_ = captureNs;  // start, pause, or a different rhythm
+            steady_ = 1;
         } else {
-            content_ = expected + off / 10;
+            // Follow the first frames closely: the interval is not known well yet.
+            steady_ = std::min(steady_ + 1, kFollow);
+            content_ = expected + off / steady_;
         }
         return previous == 0 ? intervalNs : std::max<int64_t>(content_ - previous, 1);
     }
@@ -133,6 +140,7 @@ private:
     static constexpr size_t kWindow = 60;
     static constexpr int kWarmup = 12;
     static constexpr int kMaxPatience = 1920;
+    static constexpr int kFollow = 10;
 
     int64_t roundToRefresh(int64_t t) const {
         return anchor_ + static_cast<int64_t>(std::llround(
@@ -150,6 +158,7 @@ private:
     int watched_ = 0;
     int64_t last_ = 0;
     int64_t content_ = 0;
+    int steady_ = 1;  // frames since the rhythm started, up to kFollow
     std::array<int64_t, kWindow> needs_{};
     size_t needCount_ = 0;
     int warmup_ = 0;
