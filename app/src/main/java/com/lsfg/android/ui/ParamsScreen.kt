@@ -32,14 +32,11 @@ import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1024,8 +1021,6 @@ private fun OverlayModeSelector(
     selected: OverlayMode,
     onSelected: (OverlayMode) -> Unit,
 ) {
-    var pendingDrawerConfirm by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1051,6 +1046,21 @@ private fun OverlayModeSelector(
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
+                selected = selected == OverlayMode.DRAWER,
+                onClick = {
+                    if (selected != OverlayMode.DRAWER) onSelected(OverlayMode.DRAWER)
+                },
+                label = { Text(stringResource(R.string.overlay_mode_drawer)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ViewSidebar,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
                 selected = selected == OverlayMode.ICON_BUTTON,
                 onClick = {
                     if (selected != OverlayMode.ICON_BUTTON) onSelected(OverlayMode.ICON_BUTTON)
@@ -1065,50 +1075,7 @@ private fun OverlayModeSelector(
                 },
                 modifier = Modifier.weight(1f),
             )
-            FilterChip(
-                selected = selected == OverlayMode.DRAWER,
-                onClick = {
-                    if (selected != OverlayMode.DRAWER) {
-                        pendingDrawerConfirm = true
-                    }
-                },
-                label = { Text(stringResource(R.string.overlay_mode_drawer)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ViewSidebar,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                modifier = Modifier.weight(1f),
-            )
         }
-    }
-
-    if (pendingDrawerConfirm) {
-        AlertDialog(
-            onDismissRequest = { pendingDrawerConfirm = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            },
-            title = { Text(stringResource(R.string.overlay_mode_drawer_warning_title)) },
-            text = { Text(stringResource(R.string.overlay_mode_drawer_warning_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDrawerConfirm = false
-                    onSelected(OverlayMode.DRAWER)
-                }) { Text(stringResource(R.string.overlay_mode_drawer_warning_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDrawerConfirm = false }) {
-                    Text(stringResource(R.string.overlay_mode_drawer_warning_cancel))
-                }
-            },
-        )
     }
 }
 

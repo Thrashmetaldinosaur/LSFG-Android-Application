@@ -44,8 +44,8 @@ import java.io.File
 /**
  * Right-edge settings drawer for the in-game overlay.
  *
- * Collapsed: a thin touchable edge strip + a vertical "handle" pill visible at mid-height.
- *            The handle pulses subtly so the user can find it.
+ * Collapsed: a touchable strip in the middle of the edge. A "handle" pill shows where it is
+ *            for a few seconds and then fades away, so nothing stays on top of the game.
  * Drag:      swiping leftward from the strip moves the panel with the finger 1:1. Releasing
  *            past the halfway point snaps open (with a slight overshoot); otherwise snaps back.
  * Expanded:  scrim darkens the game area; tapping outside the panel closes it.
@@ -80,6 +80,11 @@ class SettingsDrawerOverlay(
         fun onParamsChanged()
     }
 
+    fun interface EntryListener {
+        /** The way to open this panel was changed: show a new one. */
+        fun onEntryChanged()
+    }
+
     private var hostWindowManager: WindowManager? = null
     private var root: FrameLayout? = null
     private var handleView: HandleView? = null
@@ -92,6 +97,7 @@ class SettingsDrawerOverlay(
     private var fpsCounterListener: FpsCounterListener? = null
     private var frameGraphListener: FrameGraphListener? = null
     private var liveParamsListener: LiveParamsListener? = null
+    private var entryListener: EntryListener? = null
     private var initialFpsCounter: Boolean = false
     private var initialFrameGraph: Boolean = false
 
@@ -103,9 +109,10 @@ class SettingsDrawerOverlay(
     private var dragStartY: Float = 0f
     private var dragStartProgress: Float = 0f
     private var settleAnimator: ValueAnimator? = null
-    private var handlePulseAnimator: ValueAnimator? = null
+    private var edgePull: EdgePull? = null
 
     private var edgeStripWidthPx = 0
+    private var edgeStripLengthPx = 0
     private var handleWidthPx = 0
     private var handleHeightPx = 0
     private var panelWidthPx = 0
@@ -149,6 +156,7 @@ class SettingsDrawerOverlay(
     fun setFpsCounterListener(l: FpsCounterListener) { fpsCounterListener = l }
     fun setFrameGraphListener(l: FrameGraphListener) { frameGraphListener = l }
     fun setLiveParamsListener(l: LiveParamsListener) { liveParamsListener = l }
+    fun setEntryListener(l: EntryListener) { entryListener = l }
     fun setInitialFpsCounterState(enabled: Boolean) { initialFpsCounter = enabled }
     fun setInitialFrameGraphState(enabled: Boolean) { initialFrameGraph = enabled }
 
@@ -168,7 +176,8 @@ class SettingsDrawerOverlay(
         val dm = ctx.resources.displayMetrics
         screenW = dm.widthPixels
         screenH = dm.heightPixels
-        edgeStripWidthPx = dp(16)
+        edgeStripWidthPx = dp(EdgePull.STRIP_WIDTH_DP)
+        edgeStripLengthPx = dp(EdgePull.STRIP_LENGTH_DP)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
         iconSizePx = dp(48)
@@ -176,8 +185,8 @@ class SettingsDrawerOverlay(
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
         panelMarginPx = dp(12)
         drawerEdge = prefs.drawerEdge
-        // Initial icon position: stick it to the right edge, vertically centred.
-        iconX = screenW - iconSizePx - dp(8)
+        // Initial icon position: at the edge the panel opens from, vertically centred.
+        iconX = if (drawerEdge == DrawerEdge.LEFT) dp(8) else screenW - iconSizePx - dp(8)
         iconY = (screenH - iconSizePx) / 2
 
         val layoutType = when {
@@ -253,7 +262,10 @@ class SettingsDrawerOverlay(
                 handleLayoutParams(),
             )
             attachEdgeSwipeBehavior(rootLayout)
-            startHandlePulse()
+            edgePull = EdgePull(ctx, wm, layoutType, drawerEdge, handle).apply {
+                keepFromSystem(rootLayout)
+                showBriefly(EdgePull.settingsHint(ctx))
+            }
         } else {
             val icon = buildIconButton()
             iconButton = icon
@@ -270,8 +282,8 @@ class SettingsDrawerOverlay(
         val wm = hostWindowManager
         settleAnimator?.cancel()
         settleAnimator = null
-        handlePulseAnimator?.cancel()
-        handlePulseAnimator = null
+        edgePull?.hide()
+        edgePull = null
         if (wm != null) {
             runCatching { wm.removeView(r) }
                 .onFailure { Log.w(TAG, "removeView failed", it) }
@@ -564,9 +576,29 @@ class SettingsDrawerOverlay(
             prefs.setFrameGraphEnabled(it)
             frameGraphListener?.onFrameGraphChanged(it)
         })
-        hudSection.addView(miniHeader("Drawer handle"))
-        hudSection.addView(drawerEdgeChipRow(initial.drawerEdge) {
+        hudSection.addView(miniHeader(ctx.getString(R.string.param_overlay_mode)))
+        hudSection.addView(chipRow(
+            listOf(
+                OverlayMode.DRAWER to ctx.getString(R.string.overlay_mode_drawer),
+                OverlayMode.ICON_BUTTON to ctx.getString(R.string.overlay_mode_icon_button),
+            ),
+            entryMode,
+        ) {
+            prefs.setOverlayMode(it)
+            if (it != entryMode) entryListener?.onEntryChanged()
+        })
+        hudSection.addView(miniHeader(ctx.getString(R.string.param_drawer_edge)))
+        hudSection.addView(chipRow(
+            listOf(
+                DrawerEdge.LEFT to ctx.getString(R.string.drawer_edge_left),
+                DrawerEdge.RIGHT to ctx.getString(R.string.drawer_edge_right),
+                DrawerEdge.TOP to ctx.getString(R.string.drawer_edge_top),
+                DrawerEdge.BOTTOM to ctx.getString(R.string.drawer_edge_bottom),
+            ),
+            initial.drawerEdge,
+        ) {
             prefs.setDrawerEdge(it)
+            if (it != drawerEdge) entryListener?.onEntryChanged()
         })
 
         panel.addView(sectionSpacer(20))
@@ -664,16 +696,13 @@ class SettingsDrawerOverlay(
             scrimView.alpha = p * 0.45f
         }
         val entryAlpha = (1f - p).coerceIn(0f, 1f)
-        handleView?.alpha = entryAlpha
         iconButton?.alpha = entryAlpha
         expanded = p >= 0.99f
-        // Stop the pulse as soon as the drawer starts opening — no point burning invalidate
-        // cycles on a handle the user has already grabbed. Resume when fully collapsed.
         if (entryMode == OverlayMode.DRAWER) {
             if (p > 0f && wasZero) {
-                stopHandlePulse()
+                edgePull?.hide()
             } else if (p == 0f && !wasZero) {
-                startHandlePulse()
+                edgePull?.showBriefly()
             }
         }
     }
@@ -826,32 +855,6 @@ class SettingsDrawerOverlay(
         runCatching { wm.updateViewLayout(r, lp) }
             .onFailure { Log.w(TAG, "relayoutForCurrentDisplay updateViewLayout failed", it) }
         Log.i(TAG, "Drawer relayout for ${newW}x${newH}")
-    }
-
-    private fun startHandlePulse() {
-        handlePulseAnimator?.cancel()
-        // The pulse is decorative. It only exists to make the edge handle findable while
-        // collapsed, so we keep it running with a slow duration and stop it entirely once
-        // the user starts interacting with the drawer — during a session the compositor
-        // would otherwise re-blend an overlay layer on every pulse frame even though
-        // nothing else on screen has changed.
-        val anim = ValueAnimator.ofFloat(0.72f, 1f).apply {
-            duration = 3200
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                val v = it.animatedValue as Float
-                handleView?.setGlow(v)
-            }
-        }
-        handlePulseAnimator = anim
-        anim.start()
-    }
-
-    private fun stopHandlePulse() {
-        handlePulseAnimator?.cancel()
-        handlePulseAnimator = null
-        handleView?.setGlow(1f)
     }
 
     // --- small helpers & drawables ------------------------------------------------------
@@ -1391,23 +1394,18 @@ class SettingsDrawerOverlay(
         setPadding(0, dp(8), 0, dp(4))
     }
 
-    private fun drawerEdgeChipRow(
-        initial: DrawerEdge,
-        onSelected: (DrawerEdge) -> Unit,
+    private fun <T> chipRow(
+        items: List<Pair<T, String>>,
+        initial: T,
+        onSelected: (T) -> Unit,
     ): View {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(4), 0, dp(8))
         }
-        val items = listOf(
-            DrawerEdge.LEFT to "Left",
-            DrawerEdge.RIGHT to "Right",
-            DrawerEdge.TOP to "Top",
-            DrawerEdge.BOTTOM to "Bottom",
-        )
         val buttons = mutableListOf<Button>()
-        fun paint(selected: DrawerEdge) {
+        fun paint(selected: T) {
             buttons.forEachIndexed { i, btn ->
                 val isSel = items[i].first == selected
                 btn.setTextColor(if (isSel) COLOR_PANEL_BG else COLOR_ON_SURFACE)
@@ -1702,23 +1700,18 @@ class SettingsDrawerOverlay(
     private fun collapsedWindowWidth(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
         OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripWidthPx else WindowManager.LayoutParams.MATCH_PARENT
+            if (isVerticalEdge()) edgeStripWidthPx else edgeStripLengthPx
     }
 
     private fun collapsedWindowHeight(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
         OverlayMode.DRAWER ->
-            if (isVerticalEdge()) WindowManager.LayoutParams.MATCH_PARENT else edgeStripWidthPx
+            if (isVerticalEdge()) edgeStripLengthPx else edgeStripWidthPx
     }
 
     private fun collapsedWindowGravity(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> Gravity.TOP or Gravity.START
-        OverlayMode.DRAWER -> when (drawerEdge) {
-            DrawerEdge.LEFT -> Gravity.TOP or Gravity.START
-            DrawerEdge.RIGHT -> Gravity.TOP or Gravity.END
-            DrawerEdge.TOP -> Gravity.TOP or Gravity.START
-            DrawerEdge.BOTTOM -> Gravity.BOTTOM or Gravity.START
-        }
+        OverlayMode.DRAWER -> EdgePull.stripGravity(drawerEdge)
     }
 
     private fun panelTravelPx(): Int =
@@ -1902,14 +1895,7 @@ class SettingsDrawerOverlay(
 
     private inner class HandleView(ctx: Context) : View(ctx) {
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private var glow: Float = 1f
         private var shader: LinearGradient? = null
-
-        fun setGlow(v: Float) {
-            if (glow == v) return
-            glow = v
-            invalidate()
-        }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
@@ -1952,7 +1938,6 @@ class SettingsDrawerOverlay(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             pillPaint.shader = shader
-            pillPaint.alpha = (255 * glow).toInt().coerceIn(120, 255)
             val w = width.toFloat()
             val h = height.toFloat()
             val pillWidth = if (isVerticalEdge()) handleWidthPx.toFloat() else handleHeightPx.toFloat()

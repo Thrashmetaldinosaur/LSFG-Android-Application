@@ -145,13 +145,13 @@ private val tutorialSteps: List<TutorialStep> = listOf(
 
     TutorialStep(
         title = "4. Overlay & display — Step 2",
-        description = "This setting controls how you reach the in-session overlay menu. The default is an icon button: tap it during a session to open the live settings drawer. Alternatively you can switch to a swipe-in Drawer (drag from the screen edge toward the center). Warning: on some Android devices the Drawer mode does not work reliably, leaving you unable to open the overlay menu or even close the overlay. If this happens, you may need to reboot the device to restore the icon button mode. Try the icon button first.",
+        description = "This setting controls how you open the settings while you play. Pull-out panel (default): nothing stays on the screen, swipe in from the middle of the left screen edge. A small bar shows where for a few seconds. Icon: a small button stays on the screen, tap it. If the swipe does not work on your device, stop LSFG with its notification or its quick settings tile and choose the icon here.",
         image = R.drawable.tutorial_step_12,
     ),
 
     TutorialStep(
         title = "4. Overlay & display — Step 3",
-        description = "If your device supports the Drawer, you can use this setting to choose which screen edge it lives on (left, right, top or bottom).",
+        description = "Choose which screen edge the settings slide in from (left, right, top or bottom).",
         image = R.drawable.tutorial_step_13,
     ),
 

@@ -73,9 +73,10 @@ generated frames into a system overlay sitting on top of the target game.
   Accessibility setup (LSFG Touch Passthrough service, the Restricted-Settings
   unblock that sideloaded apps need on Android 13+) and the in-game overlay
   menu. Gated on a one-time preference so it doesn't replay every launch.
-- **Settings drawer** in-game, with two entry modes (icon-button or edge-swipe)
-  and four selectable edges. The collapsed strip is narrow and lets touches
-  pass through to the game; swipe inward to expand.
+- **Settings panel** in-game: pull it out from the middle of the left screen
+  edge (nothing stays on the screen), or use a floating icon.
+  Any of the four edges can be chosen. A small bar shows where to swipe for a
+  few seconds.
 - **Automatic per-app overlay** — pick target apps and the overlay arms when
   one of them comes to the foreground.
 - **Draggable launcher dot** with edge snapping.

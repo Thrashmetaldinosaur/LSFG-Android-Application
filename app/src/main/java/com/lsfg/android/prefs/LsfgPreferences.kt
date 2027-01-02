@@ -69,18 +69,17 @@ enum class DrawerEdge(val prefValue: String) {
 
     companion object {
         fun fromPref(value: String?): DrawerEdge =
-            values().firstOrNull { it.prefValue == value } ?: RIGHT
+            values().firstOrNull { it.prefValue == value } ?: LEFT
     }
 }
 
 /**
  * In-game settings overlay entry affordance.
  *
- *  - [ICON_BUTTON] (default): a small draggable circular icon floats on top of the
- *    target app. Tapping it opens the same settings panel from the chosen edge.
- *  - [DRAWER]: legacy edge-swipe handle. Reliable on most devices but a few OEM
- *    skins clip TYPE_APPLICATION_OVERLAY edges so the user can end up unable to
- *    drag the drawer back closed — see the warning shown in the UI.
+ *  - [DRAWER] (default): nothing stays on the screen, the panel is pulled out from the chosen
+ *    edge. A bar shows where for a few seconds.
+ *  - [ICON_BUTTON]: a small draggable circular icon floats on top of the target app. Tapping it
+ *    opens the same settings panel. For devices where the swipe does not arrive.
  */
 enum class OverlayMode(val prefValue: String) {
     ICON_BUTTON("icon_button"),
@@ -88,7 +87,7 @@ enum class OverlayMode(val prefValue: String) {
 
     companion object {
         fun fromPref(value: String?): OverlayMode =
-            values().firstOrNull { it.prefValue == value } ?: ICON_BUTTON
+            values().firstOrNull { it.prefValue == value } ?: DRAWER
     }
 }
 
@@ -272,6 +271,13 @@ class LsfgPreferences(ctx: Context) {
     fun setDrawerEdge(value: DrawerEdge) = prefs.edit()
         .putString(KEY_DRAWER_EDGE, value.prefValue)
         .apply()
+    /** True the first few times: say in words where the panel is pulled out from. */
+    fun takeEdgeHint(): Boolean {
+        val shown = prefs.getInt(KEY_EDGE_HINTS, 0)
+        if (shown >= 3) return false
+        prefs.edit().putInt(KEY_EDGE_HINTS, shown + 1).apply()
+        return true
+    }
     fun setOverlayMode(value: OverlayMode) = prefs.edit()
         .putString(KEY_OVERLAY_MODE, value.prefValue)
         .apply()
@@ -339,6 +345,7 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_FRAME_GRAPH = "frame_graph"
         private const val KEY_DRAWER_EDGE = "drawer_edge"
         private const val KEY_OVERLAY_MODE = "overlay_mode"
+        private const val KEY_EDGE_HINTS = "edge_hints_shown"
         private const val KEY_NPU_POST = "npu_post_processing"
         private const val KEY_NPU_PRESET = "npu_post_processing_preset"
         private const val KEY_NPU_UPSCALE = "npu_upscale_factor"

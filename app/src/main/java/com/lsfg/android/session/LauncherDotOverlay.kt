@@ -71,6 +71,7 @@ class LauncherDotOverlay(
     private var screenW: Int = 0
     private var screenH: Int = 0
     private var edgeStripWidthPx: Int = 0
+    private var edgeStripLengthPx: Int = 0
     private var handleWidthPx: Int = 0
     private var handleHeightPx: Int = 0
     private var panelWidthPx: Int = 0
@@ -95,7 +96,7 @@ class LauncherDotOverlay(
     private var dragStartY: Float = 0f
     private var dragStartProgress: Float = 0f
     private var settleAnimator: ValueAnimator? = null
-    private var pulseAnimator: ValueAnimator? = null
+    private var edgePull: EdgePull? = null
 
     // ICON_BUTTON mode state — mirrors SettingsDrawerOverlay.
     private var iconButton: View? = null
@@ -137,15 +138,16 @@ class LauncherDotOverlay(
         val dm = ctx.resources.displayMetrics
         screenW = dm.widthPixels
         screenH = dm.heightPixels
-        edgeStripWidthPx = dp(16)
+        edgeStripWidthPx = dp(EdgePull.STRIP_WIDTH_DP)
+        edgeStripLengthPx = dp(EdgePull.STRIP_LENGTH_DP)
         handleWidthPx = dp(5)
         handleHeightPx = dp(68)
         iconSizePx = dp(48)
         panelWidthPx = minOf(dp(340), (screenW * 0.85f).toInt())
         panelHeightPx = minOf(dp(340), (screenH * 0.85f).toInt())
         drawerEdge = LsfgPreferences(ctx).load().drawerEdge
-        // Icon defaults: stuck to the right edge, vertically centred.
-        iconX = (screenW - iconSizePx - dp(8)).coerceAtLeast(0)
+        // Icon default: at the edge the panel opens from, vertically centred.
+        iconX = if (drawerEdge == DrawerEdge.LEFT) dp(8) else (screenW - iconSizePx - dp(8)).coerceAtLeast(0)
         iconY = ((screenH - iconSizePx) / 2).coerceAtLeast(0)
 
         val layoutType = when {
@@ -214,7 +216,10 @@ class LauncherDotOverlay(
             handleView = handle
             rootLayout.addView(handle, handleLayoutParams())
             attachEdgeSwipeBehavior(rootLayout)
-            startHandlePulse()
+            edgePull = EdgePull(ctx, wm, layoutType, drawerEdge, handle).apply {
+                keepFromSystem(rootLayout)
+                showBriefly(EdgePull.launcherHint(ctx))
+            }
         } else {
             val icon = buildIconButton()
             iconButton = icon
@@ -234,8 +239,8 @@ class LauncherDotOverlay(
         unregisterDisplayListener()
         settleAnimator?.cancel()
         settleAnimator = null
-        pulseAnimator?.cancel()
-        pulseAnimator = null
+        edgePull?.hide()
+        edgePull = null
         if (wm != null) {
             runCatching { wm.removeView(r) }
                 .onFailure { Log.w(TAG, "removeView failed", it) }
@@ -402,14 +407,13 @@ class LauncherDotOverlay(
             scrimView.alpha = p * 0.45f
         }
         val entryAlpha = (1f - p).coerceIn(0f, 1f)
-        handleView?.alpha = entryAlpha
         iconButton?.alpha = entryAlpha
         expanded = p >= 0.99f
         if (entryMode == OverlayMode.DRAWER) {
             if (p > 0f && wasZero) {
-                stopHandlePulse()
+                edgePull?.hide()
             } else if (p == 0f && !wasZero) {
-                startHandlePulse()
+                edgePull?.showBriefly()
             }
         }
     }
@@ -495,23 +499,18 @@ class LauncherDotOverlay(
     private fun collapsedWindowWidth(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
         OverlayMode.DRAWER ->
-            if (isVerticalEdge()) edgeStripWidthPx else WindowManager.LayoutParams.MATCH_PARENT
+            if (isVerticalEdge()) edgeStripWidthPx else edgeStripLengthPx
     }
 
     private fun collapsedWindowHeight(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> iconSizePx
         OverlayMode.DRAWER ->
-            if (isVerticalEdge()) WindowManager.LayoutParams.MATCH_PARENT else edgeStripWidthPx
+            if (isVerticalEdge()) edgeStripLengthPx else edgeStripWidthPx
     }
 
     private fun collapsedWindowGravity(): Int = when (entryMode) {
         OverlayMode.ICON_BUTTON -> Gravity.TOP or Gravity.START
-        OverlayMode.DRAWER -> when (drawerEdge) {
-            DrawerEdge.LEFT -> Gravity.TOP or Gravity.START
-            DrawerEdge.RIGHT -> Gravity.TOP or Gravity.END
-            DrawerEdge.TOP -> Gravity.TOP or Gravity.START
-            DrawerEdge.BOTTOM -> Gravity.BOTTOM or Gravity.START
-        }
+        OverlayMode.DRAWER -> EdgePull.stripGravity(drawerEdge)
     }
 
     private fun panelTravelPx(): Int =
@@ -556,27 +555,6 @@ class LauncherDotOverlay(
         DrawerEdge.BOTTOM -> dragStartY - ev.rawY
     }
 
-    private fun startHandlePulse() {
-        pulseAnimator?.cancel()
-        val anim = ValueAnimator.ofFloat(0.72f, 1f).apply {
-            duration = 3200
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener {
-                val v = it.animatedValue as Float
-                handleView?.setGlow(v)
-            }
-        }
-        pulseAnimator = anim
-        anim.start()
-    }
-
-    private fun stopHandlePulse() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
-        handleView?.setGlow(1f)
-    }
-
     private fun dp(v: Int): Int =
         (v * ctx.resources.displayMetrics.density).toInt()
 
@@ -595,14 +573,7 @@ class LauncherDotOverlay(
      */
     private inner class HandleView(ctx: Context) : View(ctx) {
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private var glow: Float = 1f
         private var shader: LinearGradient? = null
-
-        fun setGlow(v: Float) {
-            if (glow == v) return
-            glow = v
-            invalidate()
-        }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
@@ -643,7 +614,6 @@ class LauncherDotOverlay(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             pillPaint.shader = shader
-            pillPaint.alpha = (255 * glow).toInt().coerceIn(120, 255)
             val w = width.toFloat()
             val h = height.toFloat()
             val pillWidth = if (isVerticalEdge()) handleWidthPx.toFloat() else handleHeightPx.toFloat()

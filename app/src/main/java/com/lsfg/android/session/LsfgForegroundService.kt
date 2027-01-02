@@ -570,9 +570,14 @@ class LsfgForegroundService : Service() {
             }
         }
 
+        showDrawer(ov, captureSource, effectiveFpsCounter)
+    }
+
+    private fun showDrawer(ov: OverlayManager, captureSource: CaptureSource, fpsCounter: Boolean) {
         // The main overlay and drawer both stay in TYPE_APPLICATION_OVERLAY so
         // the drawer/icon remains visible above the full-screen output surface.
-        val overlayMode = LsfgPreferences(this).load().overlayMode
+        val config = LsfgPreferences(this).load()
+        val overlayMode = config.overlayMode
         val dr = SettingsDrawerOverlay(this, overlayMode)
         dr.setBypassListener { bypass ->
             LsfgLog.i(TAG, "frameGenBypass=$bypass")
@@ -617,10 +622,19 @@ class LsfgForegroundService : Service() {
                 overlay?.setFrameGraphVisible(false)
             }
         }
-        dr.setInitialFpsCounterState(effectiveFpsCounter)
-        dr.setInitialFrameGraphState(initialFrameGraph)
+        dr.setInitialFpsCounterState(fpsCounter)
+        dr.setInitialFrameGraphState(config.frameGraphEnabled)
         dr.setLiveParamsListener {
             reinitLsfgContext()
+        }
+        dr.setEntryListener {
+            // Posted: the tap that changed it still has to finish in the old window.
+            mainHandler.post {
+                if (drawer === dr && !shuttingDown) {
+                    dr.hide()
+                    showDrawer(ov, captureSource, LsfgPreferences(this).load().fpsCounterEnabled)
+                }
+            }
         }
         dr.show()
         drawer = dr
