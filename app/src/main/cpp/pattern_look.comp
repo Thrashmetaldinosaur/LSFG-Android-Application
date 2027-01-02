@@ -60,6 +60,9 @@ void main() {
             rebuiltAbove[x] = rebuiltLeft = rebuilt;
         }
     }
-    float there = smoothstep(0.3, 0.7, (sum.x + 0.001) / (sum.y + 0.001));
+    // Much stronger than it says: this brightness was not seen yet when the pattern was learned,
+    // and putting it back would make the generated frames darker than the real ones.
+    float share = (sum.x + 0.001) / (sum.y + 0.001);
+    float there = smoothstep(0.3, 0.7, share) * (1.0 - smoothstep(1.4, 1.8, share));
     imageStore(tiles, tile, vec4(there, change < 1.5 / 255.0 ? 1.0 : 0.0, 0.0, 0.0));
 }

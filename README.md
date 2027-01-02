@@ -49,7 +49,9 @@ generated frames into a system overlay sitting on top of the target game.
   which bends walls and floors made of repeating lines.
 - **Precision**: Full, Mixed or Light. Light uses the FP16 shaders in `Lossless.dll`, which
   need less from the GPU. Mixed keeps the shader `beta[4]` exact, an idea from
-  [PocketFG](https://github.com/migueltltp/PocketFG).
+  [PocketFG](https://github.com/migueltltp/PocketFG). Only shown when your `Lossless.dll`
+  holds these shaders: the one from Lossless Scaling 3.2.2 does, the one from 3.3 doesn't.
+  The normal shaders this app uses are the same in both.
 - **Sharpening** (off by default): done while the frame is written to the screen buffer, in
   place of the plain copy. Based on the idea of AMD's FidelityFX CAS.
 - **Live re-init** on parameter change, serialized so concurrent slider

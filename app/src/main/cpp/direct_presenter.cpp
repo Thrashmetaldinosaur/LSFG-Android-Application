@@ -267,7 +267,7 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
     }
     if (slots_.size() < kMaxSlots) {
         closeFd(waitFd);
-        AHardwareBuffer_Desc desc{
+        const AHardwareBuffer_Desc desc{
             .width = width,
             .height = height,
             .layers = 1,
@@ -276,8 +276,8 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
                    | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT
                    | AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY,
         };
-        // Written by a shader instead of a copy.
-        if (sharpness_ > 0) desc.usage |= AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
+        // Sharpening writes these from a shader. That works without GPU_DATA_BUFFER, as for the
+        // buffers frame generation writes, and gralloc 4.0 refuses that flag for pictures.
         Slot slot{};
         if (AHardwareBuffer_allocate(&desc, &slot.ahb) != 0) return nullptr;
         slots_.push_back(slot);
@@ -291,9 +291,6 @@ DirectPresenter::Slot *DirectPresenter::freeSlot(uint32_t width, uint32_t height
 }
 
 void DirectPresenter::setSharpness(float amount) {
-    if (amount == sharpness_) return;
-    // The screen buffers need another kind of memory.
-    if ((amount > 0) != (sharpness_ > 0)) releaseSlots();
     sharpness_ = amount;
 }
 

@@ -21,7 +21,7 @@ namespace Core = LSFG::Core;
 
 // Frames between two looks: until the pattern is well known, and after that.
 constexpr int kSoon = 20;
-constexpr int kLater = 240;
+constexpr int kLater = 120;
 constexpr int kWellKnown = 10;
 
 void check(VkResult result, const char *what) {

@@ -20,6 +20,7 @@ constexpr float kMinStrength = 3.0f;
 // Taking the pattern out and putting it back must explain this much of the fine detail.
 constexpr float kMaxError = 0.6f;
 constexpr float kMinWeight = 20.0f;
+constexpr float kKeepWeight = 500.0f;
 
 using Profile = std::array<std::vector<double>, 3>;  // mean per column or row, by channel
 
@@ -193,6 +194,7 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
     const int dx = std::max(1, static_cast<int>(std::lround(periodX_)));
     const int dy = std::max(1, static_cast<int>(std::lround(periodY_)));
     const size_t row = static_cast<size_t>(width) * 3;
+    const auto before = weight_;
     constexpr float kFlat = 6.0f;
     for (int y = dy; y < height - dy; ++y) {
         const auto ph = phaseY(y, periodY_);
@@ -218,6 +220,17 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
         }
     }
 
+    // Forget slowly, for when the filter's settings change. But only what this frame shows
+    // anew: after a white screen, the next scene needs the darker levels again. A level that
+    // only few pixels ever had is too unsure to keep.
+    const auto forget = [&] {
+        for (size_t i = 0; i < weight_.size(); ++i) {
+            if (weight_[i] - before[i] < kMinWeight && weight_[i] > kKeepWeight) continue;
+            weight_[i] *= 0.8f;
+            offset_[i] *= 0.8f;
+        }
+    };
+
     double strength = 0, seen = 0;
     for (size_t i = 0; i < weight_.size(); ++i) {
         if (weight_[i] < kMinWeight) continue;
@@ -225,10 +238,12 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
         seen += weight_[i];
     }
     if (seen < 1000 || strength / seen < kMinStrength) {
+        forget();
         ++misses_;
         return std::nullopt;
     }
     ScreenPattern pattern = build();
+    forget();
 
     // Does it explain this frame?
     double error = 0, detail = 0;
@@ -250,9 +265,6 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
             }
         }
     }
-    // Forget slowly, for when the filter's settings change.
-    for (auto &w : weight_) w *= 0.8f;
-    for (auto &o : offset_) o *= 0.8f;
     if (error > detail * kMaxError) {
         ++misses_;
         return std::nullopt;
