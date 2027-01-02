@@ -12,6 +12,11 @@ This is a community development project, **not an official Lossless Scaling rele
 
 **[Watch the full gameplay and live-controls demonstration](https://youtu.be/e5hUBkd8RfY)**
 
+**Jump to the relevant moments:** [60 → 120 FPS gameplay](https://youtu.be/e5hUBkd8RfY?t=10) · [Quick Settings toggle](https://youtu.be/e5hUBkd8RfY?t=72) · [redesigned in-game side panel](https://youtu.be/e5hUBkd8RfY?t=81).
+
+These timestamps are taken from the uploaded demonstration; the side-panel view shows the game continuing behind the controls.
+
+
 The January 2027 video shows *Conker: Live & Reloaded* on **hakuX**, running on a **Retroid Pocket Nova** with the **Standard** performance profile.
 
 | Setting | Demonstrated configuration |
