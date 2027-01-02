@@ -210,8 +210,6 @@ void DirectPresenter::drop(Side &side) {
     side = Side{};
 }
 
-void DirectPresenter::dropFramegenDevice() { drop(framegen_); }
-
 void DirectPresenter::dropDevices() {
     drop(framegen_);
     drop(own_);

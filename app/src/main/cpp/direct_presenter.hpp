@@ -51,8 +51,7 @@ public:
     // `session` is our own device; it stays the owner of its command buffers.
     bool setOwnDevice(const VulkanSession &session);
     bool setFramegenDevice(VkPhysicalDevice physical, VkDevice device, uint32_t family);
-    // Both must be called before the device or the buffers it imported go away.
-    void dropFramegenDevice();
+    // Must be called before the devices or the buffers they imported go away.
     void dropDevices();
     bool hasFramegenDevice() const { return framegen_.vk.device != VK_NULL_HANDLE; }
 

@@ -80,6 +80,7 @@ add_library(lsfg-android SHARED
     android_vk_session.cpp
     device_hook.cpp
     direct_presenter.cpp
+    framegen_pipeline.cpp
     ahb_image_bridge.cpp
     gpu_postprocess.cpp
     lsfg_render_loop.cpp
@@ -88,6 +89,11 @@ add_library(lsfg-android SHARED
     cpu_postprocess.cpp
     crash_reporter.cpp
 )
+
+# framegen_pipeline.cpp uses framegen's shader classes directly.
+target_include_directories(lsfg-android PRIVATE
+    "${LSFG_ROOT}/framegen/v3.1_include"
+    "${LSFG_ROOT}/framegen/v3.1p_include")
 
 # See device_hook.cpp.
 target_link_options(lsfg-android PRIVATE "-Wl,--wrap=volkLoadInstance")

@@ -50,7 +50,7 @@ public:
 
     // Without the shortest and longest sixth: a game that repeats a picture now and
     // then has not become slower. 0 until there are enough frames.
-    int64_t typicalNs() const { return count_ <= kWindow ? 0 : trimmedMean(); }
+    int64_t typicalNs() const { return count_ <= kSettled ? 0 : trimmedMean(); }
 
 private:
     size_t filled() const { return std::min(count_, kWindow); }
@@ -68,6 +68,7 @@ private:
 
     static constexpr size_t kWindow = 24;
     static constexpr size_t kMinimum = 8;
+    static constexpr size_t kSettled = 12;
     std::array<int64_t, kWindow> intervals_{};
     size_t count_ = 0;
     int64_t last_ = 0;
@@ -75,8 +76,8 @@ private:
 };
 
 // Picks the multiplier that fills every refresh of the display: on a 120 Hz screen
-// 2x for a 60 fps game, 3x for 40 to 50 and 4x for 30. Changing it interrupts the generated
-// frames for a moment, so it waits until the game's new rate has settled.
+// 2x for a 60 fps game, 3x for 40 to 50 and 4x for 30. It waits until the game's new
+// rate has settled, so that it does not go back and forth.
 class AutoMultiplier {
 public:
     static constexpr int kMax = 5;
@@ -97,11 +98,13 @@ public:
         same_ = want == candidate_ ? same_ + 1 : 1;
         candidate_ = want;
         // Too many frames for the time there is hurts more than too few. A frame too
-        // many that does fit is harmless, and every change costs a short hiccup.
+        // many that does fit is harmless.
         const bool urgent = cost(current) > intervalNs * 0.95 ||
                             static_cast<double>(intervalNs) / periodNs < current - 1.5;
-        const int wait = want > current ? (want == current + 1 && current > 2 ? kCalmAfter : kUpAfter)
-                                        : (urgent ? kDownAfter : kCalmAfter);
+        // A big step is a game that really changed its rate.
+        const int wait = std::abs(want - current) >= 2 && (want > current || urgent) ? kBigStepAfter
+            : want > current ? (current > 2 ? kCalmAfter : kUpAfter)
+                             : (urgent ? kDownAfter : kCalmAfter);
         if (same_ < wait) return current;
         same_ = 0;
         perGenerated_ = perShown_ = otherNs_ = 0;
@@ -111,6 +114,7 @@ public:
 private:
     static constexpr int kUpAfter = 16;
     static constexpr int kDownAfter = 12;
+    static constexpr int kBigStepAfter = 6;
     static constexpr int kCalmAfter = 60;
 
     double cost(int m) const { return otherNs_ + perGenerated_ * (m - 1) + perShown_ * m; }
