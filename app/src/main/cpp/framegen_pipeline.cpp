@@ -191,7 +191,10 @@ public:
                 if (i >= kFirstDelta) level.delta[i - kFirstDelta].Dispatch(buf, presents_, pass);
             }
             level.generate.Dispatch(buf, presents_, pass);
-            if (pattern_ != nullptr) pattern_->put(buf.handle(), presents_ % 2, pass);
+            if (pattern_ != nullptr) {
+                pattern_->put(buf.handle(), presents_ % 2, pass,
+                    static_cast<float>(pass + 1) / static_cast<float>(count + 1));
+            }
             Handover release(vk_, false);
             release.add(outputs_[pass], VK_ACCESS_2_SHADER_WRITE_BIT);
             if (pass + 1 == count) {

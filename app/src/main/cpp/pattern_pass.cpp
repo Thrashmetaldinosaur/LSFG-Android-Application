@@ -105,8 +105,18 @@ constexpr VkDeviceSize kInverseAt = (kCurvesSize + 15) / 16 * 16;
 constexpr VkDeviceSize kUploadSize =
     kInverseAt + VkDeviceSize{kBlocks} * ScreenPattern::kPhasesY * ScreenPattern::kValues * 4;
 
+constexpr VkDeviceSize kMotionSize = 32;  // see scroll_common.glsl
+constexpr std::array<uint32_t, 3> kVotes{49 * 33, 9 * 9, 7 * 7};
+
+constexpr auto kSmooth = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+constexpr auto kSampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+constexpr auto kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+constexpr auto kBuffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+constexpr auto kUniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+
 constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-constexpr VkAccessFlags2 kRead = VK_ACCESS_2_SHADER_READ_BIT, kWrite = VK_ACCESS_2_SHADER_WRITE_BIT;
+constexpr VkAccessFlags2 kRead = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT;
+constexpr VkAccessFlags2 kWrite = VK_ACCESS_2_SHADER_WRITE_BIT;
 
 } // namespace
 
@@ -200,49 +210,28 @@ PatternPass::PatternPass(const Core::Device &device, const std::array<Core::Imag
     for (auto &image : tiles_) {
         image = Core::Image(device, {(extent_.width + 7) / 8, (extent_.height + 7) / 8}, VK_FORMAT_R8G8_UNORM, kUsage);
     }
+    for (auto &image : small_) {
+        image = Core::Image(device, {(extent_.width + 3) / 4, (extent_.height + 3) / 4}, VK_FORMAT_R8_UNORM, kUsage);
+    }
     for (size_t i = 0; i < outputs_.size(); ++i) {
         generated_.emplace_back(device, extent_, VK_FORMAT_R8G8B8A8_UNORM, kUsage);
+        scrolls_.emplace_back(device, tiles_[0].getExtent(), VK_FORMAT_R8_UNORM, kUsage);
     }
+    void *unused = nullptr;
+    makeBuffer(device.getPhysicalDevice(), device_, kMotionSize,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, motion_, motionMemory_, &unused);
 
-    const auto setLayout = [&](std::initializer_list<VkDescriptorType> types) {
-        std::vector<VkDescriptorSetLayoutBinding> bindings;
-        for (const auto type : types) {
-            bindings.push_back({static_cast<uint32_t>(bindings.size()), type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
-        }
-        const VkDescriptorSetLayoutCreateInfo info{
-            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-            .bindingCount = static_cast<uint32_t>(bindings.size()),
-            .pBindings = bindings.data(),
-        };
-        VkDescriptorSetLayout layout;
-        check(vkCreateDescriptorSetLayout(device_, &info, nullptr, &layout), "Failed to create pattern set layout");
-        return layout;
-    };
-    const auto pipelineLayout = [&](const VkDescriptorSetLayout &set) {
-        const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
-        const VkPipelineLayoutCreateInfo info{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-            .setLayoutCount = 1, .pSetLayouts = &set,
-            .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
-        VkPipelineLayout layout;
-        check(vkCreatePipelineLayout(device_, &info, nullptr, &layout), "Failed to create pattern layout");
-        return layout;
-    };
-    constexpr auto kSmooth = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    constexpr auto kSampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    constexpr auto kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    lookSet_ = setLayout({kSmooth, kSmooth, kStorage, kSmooth, kSampled});
-    takeSet_ = setLayout({kSmooth, kSampled, kStorage, kSampled, kSampled});
-    putSet_ = setLayout({kSmooth, kSampled, kStorage, kSampled, kSampled, kSampled});
-    lookLayout_ = pipelineLayout(lookSet_);
-    takeLayout_ = pipelineLayout(takeSet_);
-    putLayout_ = pipelineLayout(putSet_);
-    look_ = makePipeline(kPatternLookSpv, sizeof(kPatternLookSpv), lookLayout_);
-    take_ = makePipeline(kPatternTakeSpv, sizeof(kPatternTakeSpv), takeLayout_);
-    put_ = makePipeline(kPatternPutSpv, sizeof(kPatternPutSpv), putLayout_);
+    look_ = makeShader(kPatternLookSpv, sizeof(kPatternLookSpv), {kSmooth, kSmooth, kStorage, kSmooth, kSampled});
+    take_ = makeShader(kPatternTakeSpv, sizeof(kPatternTakeSpv), {kSmooth, kSampled, kStorage, kSampled, kSampled});
+    put_ = makeShader(kPatternPutSpv, sizeof(kPatternPutSpv),
+        {kSmooth, kSampled, kStorage, kSampled, kSampled, kSampled, kSmooth, kSmooth, kSampled, kUniform});
+    shrink_ = makeShader(kScrollSmallSpv, sizeof(kScrollSmallSpv), {kSmooth, kStorage});
+    vote_ = makeShader(kScrollVoteSpv, sizeof(kScrollVoteSpv), {kBuffer, kSmooth, kSmooth, kSmooth, kSmooth});
+    match_ = makeShader(kScrollMatchSpv, sizeof(kScrollMatchSpv), {kBuffer, kSmooth, kSmooth, kStorage});
 
-    const auto sets = static_cast<uint32_t>(2 * (4 + outputs_.size()));
-    const std::array<VkDescriptorPoolSize, 3> sizes{{{kSmooth, 3 * sets}, {kSampled, 4 * sets}, {kStorage, sets}}};
+    const auto sets = static_cast<uint32_t>(2 * (4 + outputs_.size()) + 3 + outputs_.size());
+    const std::array<VkDescriptorPoolSize, 5> sizes{
+        {{kSmooth, 4 * sets}, {kSampled, 5 * sets}, {kStorage, sets}, {kBuffer, sets}, {kUniform, sets}}};
     const VkDescriptorPoolCreateInfo poolInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .maxSets = sets,
@@ -268,37 +257,18 @@ PatternPass::PatternPass(const Core::Device &device, const std::array<Core::Imag
             VK_FORMAT_R16_SFLOAT, kTable);
         tables.inverse = Core::Image(device, {ScreenPattern::kValues, kBlocks * ScreenPattern::kPhasesY},
             VK_FORMAT_R16G16_SFLOAT, kTable);
-        const auto set = [&](const VkDescriptorSetLayout &layout, std::initializer_list<const Core::Image *> images) {
-            const VkDescriptorSetAllocateInfo info{
-                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-                .descriptorPool = pool_, .descriptorSetCount = 1, .pSetLayouts = &layout};
-            VkDescriptorSet result;
-            check(vkAllocateDescriptorSets(device_, &info, &result), "Failed to allocate pattern descriptors");
-            std::vector<VkDescriptorImageInfo> infos;
-            for (const auto *image : images) infos.push_back({sampler_, image->getView(), VK_IMAGE_LAYOUT_GENERAL});
-            std::vector<VkWriteDescriptorSet> writes;
-            for (uint32_t i = 0; i < infos.size(); ++i) {
-                const bool smooth = i == 0 || (layout == lookSet_ && (i == 1 || i == 3));
-                writes.push_back({
-                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                    .dstSet = result,
-                    .dstBinding = i,
-                    .descriptorCount = 1,
-                    .descriptorType = smooth ? kSmooth : i == 2 ? kStorage : kSampled,
-                    .pImageInfo = &infos[i],
-                });
-            }
-            vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-            return result;
-        };
         for (size_t i = 0; i < 2; ++i) {
-            tables.look[i] = set(lookSet_, {&tables.curves, &frames_[i], &tiles_[i], &frames_[i ^ 1], &tables.inverse});
-            tables.take[i] = set(takeSet_, {&tables.curves, &frames_[i], &clean_[i], &tiles_[i], &tables.inverse});
+            tables.look[i] = makeSet(look_, {&tables.curves, &frames_[i], &tiles_[i], &frames_[i ^ 1], &tables.inverse});
+            tables.take[i] = makeSet(take_, {&tables.curves, &frames_[i], &clean_[i], &tiles_[i], &tables.inverse});
         }
         for (size_t i = 0; i < outputs_.size(); ++i) {
-            tables.put.push_back(set(putSet_, {&tables.curves, &generated_[i], &outputs_[i], &tiles_[0], &tiles_[1], &frames_[0]}));
+            tables.put.push_back(makeSet(put_, {&tables.curves, &generated_[i], &outputs_[i], &tiles_[0], &tiles_[1],
+                &frames_[0], &clean_[0], &clean_[1], &scrolls_[i], nullptr}));
         }
     }
+    for (size_t i = 0; i < 2; ++i) shrinkSets_[i] = makeSet(shrink_, {&clean_[i], &small_[i]});
+    voteSet_ = makeSet(vote_, {nullptr, &small_[0], &small_[1], &clean_[0], &clean_[1]});
+    for (const auto &image : scrolls_) matchSets_.push_back(makeSet(match_, {nullptr, &clean_[0], &clean_[1], &image}));
 }
 
 PatternPass::~PatternPass() {
@@ -306,20 +276,35 @@ PatternPass::~PatternPass() {
         vkDestroyBuffer(device_, tables.upload, nullptr);
         vkFreeMemory(device_, tables.memory, nullptr);
     }
+    vkDestroyBuffer(device_, motion_, nullptr);
+    vkFreeMemory(device_, motionMemory_, nullptr);
     vkDestroySampler(device_, sampler_, nullptr);
-    vkDestroyPipeline(device_, look_, nullptr);
-    vkDestroyPipeline(device_, take_, nullptr);
-    vkDestroyPipeline(device_, put_, nullptr);
-    vkDestroyPipelineLayout(device_, lookLayout_, nullptr);
-    vkDestroyPipelineLayout(device_, takeLayout_, nullptr);
-    vkDestroyPipelineLayout(device_, putLayout_, nullptr);
-    vkDestroyDescriptorSetLayout(device_, lookSet_, nullptr);
-    vkDestroyDescriptorSetLayout(device_, takeSet_, nullptr);
-    vkDestroyDescriptorSetLayout(device_, putSet_, nullptr);
+    for (const auto *shader : {&look_, &take_, &put_, &shrink_, &vote_, &match_}) {
+        vkDestroyPipeline(device_, shader->pipeline, nullptr);
+        vkDestroyPipelineLayout(device_, shader->layout, nullptr);
+        vkDestroyDescriptorSetLayout(device_, shader->set, nullptr);
+    }
     vkDestroyDescriptorPool(device_, pool_, nullptr);
 }
 
-VkPipeline PatternPass::makePipeline(const uint32_t *code, size_t size, VkPipelineLayout layout) {
+PatternPass::Shader PatternPass::makeShader(const uint32_t *code, size_t size, std::vector<VkDescriptorType> types) {
+    Shader shader{.types = std::move(types)};
+    std::vector<VkDescriptorSetLayoutBinding> bindings;
+    for (const auto type : shader.types) {
+        bindings.push_back({static_cast<uint32_t>(bindings.size()), type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr});
+    }
+    const VkDescriptorSetLayoutCreateInfo setInfo{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = static_cast<uint32_t>(bindings.size()),
+        .pBindings = bindings.data(),
+    };
+    check(vkCreateDescriptorSetLayout(device_, &setInfo, nullptr, &shader.set), "Failed to create pattern set layout");
+    const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
+    const VkPipelineLayoutCreateInfo layoutInfo{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &shader.set,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+    check(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &shader.layout), "Failed to create pattern layout");
     const VkShaderModuleCreateInfo moduleInfo{
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size, .pCode = code};
     VkShaderModule module;
@@ -332,19 +317,45 @@ VkPipeline PatternPass::makePipeline(const uint32_t *code, size_t size, VkPipeli
             .module = module,
             .pName = "main",
         },
-        .layout = layout,
+        .layout = shader.layout,
     };
-    VkPipeline pipeline = VK_NULL_HANDLE;
-    const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline);
+    const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &shader.pipeline);
     vkDestroyShaderModule(device_, module, nullptr);
     check(result, "Failed to create pattern pipeline");
-    return pipeline;
+    return shader;
+}
+
+VkDescriptorSet PatternPass::makeSet(const Shader &shader, std::initializer_list<const Core::Image *> images) {
+    const VkDescriptorSetAllocateInfo info{
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = pool_, .descriptorSetCount = 1, .pSetLayouts = &shader.set};
+    VkDescriptorSet set;
+    check(vkAllocateDescriptorSets(device_, &info, &set), "Failed to allocate pattern descriptors");
+    const VkDescriptorBufferInfo motion{motion_, 0, VK_WHOLE_SIZE};
+    std::vector<VkDescriptorImageInfo> infos;
+    for (const auto *image : images) {
+        infos.push_back({sampler_, image != nullptr ? image->getView() : VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL});
+    }
+    std::vector<VkWriteDescriptorSet> writes;
+    for (uint32_t i = 0; i < infos.size(); ++i) {
+        writes.push_back({
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set,
+            .dstBinding = i,
+            .descriptorCount = 1,
+            .descriptorType = shader.types[i],
+            .pImageInfo = &infos[i],
+            .pBufferInfo = &motion,
+        });
+    }
+    vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    return set;
 }
 
 void PatternPass::setPattern(const ScreenPattern &pattern) {
     current_ ^= 1;
     uploaded_ = false;
-    push_ = {pattern.periodX, pattern.periodY, pattern.phasesX, 0};
+    push_ = {.periodX = pattern.periodX, .periodY = pattern.periodY, .phasesX = pattern.phasesX};
     auto *to = static_cast<uint8_t *>(tables_[current_].data);
     auto *curves = reinterpret_cast<uint16_t *>(to);
     auto *inverse = reinterpret_cast<uint16_t *>(to + kInverseAt);
@@ -383,31 +394,54 @@ void PatternPass::upload(VkCommandBuffer commands) {
     uploaded_ = true;
 }
 
-void PatternPass::dispatch(VkCommandBuffer commands, VkPipeline pipeline, VkPipelineLayout layout,
-                           VkDescriptorSet set, Core::Image &target, VkExtent2D group, size_t frame) {
+void PatternPass::bind(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set) {
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, shader.pipeline);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, shader.layout, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(commands, shader.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
+}
+
+void PatternPass::dispatch(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set,
+                           Core::Image &target, VkExtent2D group) {
     barrier(commands, kCompute, kRead | kWrite, kCompute, kRead | kWrite, &target);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
-    push_.newest = static_cast<int32_t>(frame);
-    vkCmdPushConstants(commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push_), &push_);
+    bind(commands, shader, set);
     const auto size = target.getExtent();
     vkCmdDispatch(commands, (size.width + group.width - 1) / group.width,
         (size.height + group.height - 1) / group.height, 1);
 }
 
+void PatternPass::findScroll(VkCommandBuffer commands, size_t frame) {
+    dispatch(commands, shrink_, shrinkSets_[frame], small_[frame], {16, 4});
+    barrier(commands, kCompute, kRead, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdFillBuffer(commands, motion_, 0, VK_WHOLE_SIZE, 0);
+    barrier(commands, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kCompute, kRead | kWrite);
+    for (size_t stage = 0; stage < kVotes.size(); ++stage) {
+        barrier(commands, kCompute, kWrite, kCompute, kRead | kWrite);
+        push_.stage = static_cast<int32_t>(stage);
+        bind(commands, vote_, voteSet_);
+        vkCmdDispatch(commands, kVotes[stage], 1, 1);
+    }
+}
+
 void PatternPass::take(VkCommandBuffer commands, size_t frame) {
     if (frames_[frame].isExternalShared()) frames_[frame].setLayout(VK_IMAGE_LAYOUT_GENERAL);  // by the handover
     if (!uploaded_) upload(commands);
-    for (auto &image : tiles_) {
-        if (image.getLayout() == VK_IMAGE_LAYOUT_UNDEFINED) barrier(commands, kCompute, 0, kCompute, kWrite, &image);
+    for (auto *images : {&tiles_, &clean_, &small_}) {
+        for (auto &image : *images) {
+            if (image.getLayout() == VK_IMAGE_LAYOUT_UNDEFINED) barrier(commands, kCompute, 0, kCompute, kWrite, &image);
+        }
     }
-    dispatch(commands, look_, lookLayout_, tables_[current_].look[frame], tiles_[frame], {16, 4}, frame);
-    dispatch(commands, take_, takeLayout_, tables_[current_].take[frame], clean_[frame], {16, 4}, frame);
+    push_.newest = static_cast<int32_t>(frame);
+    dispatch(commands, look_, tables_[current_].look[frame], tiles_[frame], {16, 4});
+    dispatch(commands, take_, tables_[current_].take[frame], clean_[frame], {16, 4});
+    findScroll(commands, frame);
 }
 
-void PatternPass::put(VkCommandBuffer commands, size_t frame, size_t output) {
+void PatternPass::put(VkCommandBuffer commands, size_t frame, size_t output, float time) {
     if (outputs_[output].isExternalShared()) outputs_[output].setLayout(VK_IMAGE_LAYOUT_GENERAL);  // by the handover
-    dispatch(commands, put_, putLayout_, tables_[current_].put[output], outputs_[output], {8, 8}, frame);
+    push_.newest = static_cast<int32_t>(frame);
+    push_.time = time;
+    dispatch(commands, match_, matchSets_[output], scrolls_[output], {16, 4});
+    dispatch(commands, put_, tables_[current_].put[output], outputs_[output], {8, 8});
 }
 
 } // namespace lsfg_android

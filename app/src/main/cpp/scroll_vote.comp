@@ -1,0 +1,44 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "pattern_push.glsl"
+#include "scroll_common.glsl"
+// One movement per group: how much of the picture does it explain? Scores go to 2^20.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1) uniform sampler2D small0;
+layout(set = 0, binding = 2) uniform sampler2D small1;
+layout(set = 0, binding = 3) uniform sampler2D clean0;
+layout(set = 0, binding = 4) uniform sampler2D clean1;
+
+const int SAMPLES[3] = int[](8, 12, 12);  // per invocation
+const float LIMIT = 0.12;  // a place that differs more is no worse: something else is there
+shared uint sum;
+
+float brightness(vec2 at, int frame) {
+    if (push.stage == 0) return frame == 0 ? textureLod(small0, at, 0.0).r : textureLod(small1, at, 0.0).r;
+    vec3 color = frame == 0 ? textureLod(clean0, at, 0.0).rgb : textureLod(clean1, at, 0.0).rgb;
+    return dot(color, vec3(1.0 / 3.0));
+}
+
+void main() {
+    if (gl_LocalInvocationIndex == 0u) sum = 0u;
+    barrier();
+    int index = int(gl_WorkGroupID.x);
+    vec2 move = movement(push.stage) + tryOf(push.stage, index);
+    vec2 halfWay = move * 0.5 / vec2(textureSize(clean0, 0));
+    int samples = SAMPLES[push.stage], older = push.newest ^ 1;
+    float score = 0.0;
+    for (int i = 0; i < samples; ++i) {
+        // Spread evenly.
+        vec2 at = fract(vec2(0.7548777, 0.5698403) * float(i * 64 + int(gl_LocalInvocationIndex)));
+        float difference = abs(brightness(at - halfWay, older) - brightness(at + halfWay, push.newest));
+        score += LIMIT - min(difference, LIMIT);
+    }
+    atomicAdd(sum, uint(score * (1048575.0 / 64.0) / (float(samples) * LIMIT)));
+    barrier();
+    if (gl_LocalInvocationIndex == 0u) {
+        if (push.stage == 0 && move == vec2(0.0)) motion.best.w = sum;
+        // Of equal ones the smallest.
+        uint less = uint(length(move) * 10.0);
+        atomicMax(motion.best[push.stage], ((sum - min(sum, less)) << 12) | uint(index));
+    }
+}

@@ -10,7 +10,15 @@ layout(set = 0, binding = 2, rgba8) uniform writeonly image2D target;
 layout(set = 0, binding = 3) uniform texture2D tiles0;
 layout(set = 0, binding = 4) uniform texture2D tiles1;
 layout(set = 0, binding = 5) uniform texture2D real;
-shared vec2 thereAndStill;
+// Where the whole picture moves as one: see scroll_common.glsl.
+layout(set = 0, binding = 6) uniform sampler2D clean0;
+layout(set = 0, binding = 7) uniform sampler2D clean1;
+layout(set = 0, binding = 8) uniform texture2D scrolls;
+layout(set = 0, binding = 9) uniform Motion {
+    uvec4 best;
+    vec4 reach;
+} motion;
+shared vec3 about;  // the pattern is there, nothing moves, all moves as one
 
 vec2 tile(ivec2 at, int frame) {
     at = clamp(at, ivec2(0), textureSize(tiles0, 0) - 1);
@@ -24,16 +32,23 @@ void main() {
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) still = min(still, tile(at / 8 + ivec2(x, y), push.newest).g);
         }
-        thereAndStill = vec2(0.5 * (tile(at / 8, 0).r + tile(at / 8, 1).r), still);
+        about = vec3(0.5 * (tile(at / 8, 0).r + tile(at / 8, 1).r), still, texelFetch(scrolls, at / 8, 0).r);
     }
     barrier();
     if (any(greaterThanEqual(at, textureSize(source, 0)))) return;
     // Nothing moves here or near here: the real picture is better than any guess.
-    if (thereAndStill.y > 0.5) {
+    if (about.y > 0.5) {
         imageStore(target, at, texelFetch(real, at, 0));
         return;
     }
-    vec3 color = texelFetch(source, at, 0).rgb;
+    vec3 color = vec3(0.0);
+    if (about.z > 0.0) {
+        // From both real frames: they agree there, but what is left of the filter differs.
+        vec2 there = vec2(at) + 0.5, size = vec2(textureSize(source, 0));
+        color = 0.5 * (textureLod(clean0, (there + motion.reach.xy) / size, 0.0).rgb
+                     + textureLod(clean1, (there + motion.reach.zw) / size, 0.0).rgb);
+    }
+    if (about.z < 1.0) color = mix(texelFetch(source, at, 0).rgb, color, about.z);
     vec3 pattern = putPattern(color, phaseX(at.x), phaseY(at.y));
-    imageStore(target, at, vec4(mix(color, pattern, thereAndStill.x), 1.0));
+    imageStore(target, at, vec4(mix(color, pattern, about.x), 1.0));
 }

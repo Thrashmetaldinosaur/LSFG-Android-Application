@@ -4,11 +4,7 @@
 // neighbours again, and groups of 16x4 are a little faster than 8x8.
 layout(local_size_x = GROUP_X, local_size_y = GROUP_Y) in;
 const int PHASES_Y = 16, LEVELS = 33, VALUES = 256;
-layout(push_constant) uniform Push {
-    float periodX, periodY;
-    int phasesX;
-    int newest;        // of the two real frames
-} push;
+#include "pattern_push.glsl"
 // The curves of screen_pattern.hpp. Each phaseX and channel has a block of rows, one per
 // phaseY, with the last one again above and the first one again below.
 layout(set = 0, binding = 0) uniform sampler2D curves;

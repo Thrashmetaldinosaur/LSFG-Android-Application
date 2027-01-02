@@ -1,8 +1,9 @@
 #pragma once
 
 // Takes the pattern of a CRT or LCD filter (screen_pattern.hpp) out of the real frames
-// before framegen works on them, and puts it into the generated ones. Runs on framegen's
-// device, as part of its command buffers.
+// before framegen works on them, and puts it into the generated ones. On the way it also
+// corrects these where the picture moves as one piece (scroll_common.glsl). Runs on
+// framegen's device, as part of its command buffers.
 
 #include "screen_pattern.hpp"
 
@@ -15,6 +16,7 @@
 #include <array>
 #include <condition_variable>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -80,9 +82,17 @@ public:
 
     // `frame` is the newest one.
     void take(VkCommandBuffer commands, size_t frame);
-    void put(VkCommandBuffer commands, size_t frame, size_t output);
+    // `time` is between the real frames: 0 the older one, 1 the newest.
+    void put(VkCommandBuffer commands, size_t frame, size_t output, float time);
 
 private:
+    // A shader and what it reads and writes.
+    struct Shader {
+        std::vector<VkDescriptorType> types;
+        VkDescriptorSetLayout set = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+    };
     struct Tables {
         LSFG::Core::Image curves, inverse;
         VkBuffer upload = VK_NULL_HANDLE;
@@ -92,28 +102,39 @@ private:
         std::vector<VkDescriptorSet> put;
     };
 
+    Shader makeShader(const uint32_t *code, size_t size, std::vector<VkDescriptorType> types);
+    // Without an image: the movement.
+    VkDescriptorSet makeSet(const Shader &shader, std::initializer_list<const LSFG::Core::Image *> images);
     void upload(VkCommandBuffer commands);
-    VkPipeline makePipeline(const uint32_t *code, size_t size, VkPipelineLayout layout);
-    void dispatch(VkCommandBuffer commands, VkPipeline pipeline, VkPipelineLayout layout,
-                  VkDescriptorSet set, LSFG::Core::Image &target, VkExtent2D group, size_t frame);
+    void bind(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set);
+    void dispatch(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set,
+                  LSFG::Core::Image &target, VkExtent2D group);
+    void findScroll(VkCommandBuffer commands, size_t frame);
 
     VkDevice device_;
     VkExtent2D extent_;
     std::array<LSFG::Core::Image, 2> frames_;
     std::array<LSFG::Core::Image, 2> clean_;
     std::array<LSFG::Core::Image, 2> tiles_;  // see pattern_look.comp
+    std::array<LSFG::Core::Image, 2> small_;  // see scroll_small.comp
     std::vector<LSFG::Core::Image> generated_;
+    std::vector<LSFG::Core::Image> scrolls_;  // see scroll_match.comp
     std::vector<LSFG::Core::Image> outputs_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout lookSet_ = VK_NULL_HANDLE, takeSet_ = VK_NULL_HANDLE, putSet_ = VK_NULL_HANDLE;
-    VkPipelineLayout lookLayout_ = VK_NULL_HANDLE, takeLayout_ = VK_NULL_HANDLE, putLayout_ = VK_NULL_HANDLE;
-    VkPipeline look_ = VK_NULL_HANDLE, take_ = VK_NULL_HANDLE, put_ = VK_NULL_HANDLE;
+    Shader look_, take_, put_, shrink_, vote_, match_;
+    std::array<VkDescriptorSet, 2> shrinkSets_{};
+    VkDescriptorSet voteSet_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> matchSets_;
+    VkBuffer motion_ = VK_NULL_HANDLE;  // see scroll_common.glsl
+    VkDeviceMemory motionMemory_ = VK_NULL_HANDLE;
     std::array<Tables, 2> tables_;
     size_t current_ = 1;
     VkSampler sampler_ = VK_NULL_HANDLE;
     struct Push {
         float periodX, periodY;
         int32_t phasesX, newest;
+        float time;
+        int32_t stage;
     } push_{};
     bool uploaded_ = false;
 };

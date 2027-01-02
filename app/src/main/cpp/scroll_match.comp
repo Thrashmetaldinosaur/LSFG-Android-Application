@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "pattern_push.glsl"
+#include "scroll_common.glsl"
+// For a generated frame, per tile of 8x8 pixels: 1 where the movement of the whole picture
+// explains both real frames.
+layout(local_size_x = 16, local_size_y = 4) in;
+layout(set = 0, binding = 1) uniform sampler2D clean0;
+layout(set = 0, binding = 2) uniform sampler2D clean1;
+layout(set = 0, binding = 3, r8) uniform writeonly image2D target;
+const int SAMPLES = 16;
+
+void main() {
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    vec2 move = movement(3);
+    vec2 older = -move * push.time, newest = move * (1.0 - push.time);
+    vec4 reach = push.newest == 1 ? vec4(older, newest) : vec4(newest, older);
+    if (tile == ivec2(0)) motion.reach = reach;
+    if (any(greaterThanEqual(tile, imageSize(target)))) return;
+    float best = float(motion.best[2] >> 12), none = float(motion.best.w);
+    float explains = (best - none) / max(1048575.0 - none, 1.0);
+    float fits = 0.0;
+    if (explains > 0.3 && dot(move, move) > 0.25) {
+        vec2 size = vec2(textureSize(clean0, 0));
+        vec4 from = reach / size.xyxy;
+        float worst = 0.0;
+        vec3 low = vec3(1.0), high = vec3(0.0);
+        for (int i = 0; i < SAMPLES; ++i) {
+            vec2 at = vec2(tile * 8 + ivec2(i & 3, i >> 2) * 2 + 1) / size;
+            vec3 first = textureLod(clean0, at + from.xy, 0.0).rgb, second = textureLod(clean1, at + from.zw, 0.0).rgb;
+            worst = max(worst, dot(abs(first - second), vec3(1.0 / 3.0)));
+            low = min(low, first);
+            high = max(high, first);
+        }
+        // At strong edges a little of the filter is left, and looks like a difference.
+        vec3 range = high - low;
+        worst -= 0.25 * max(range.r, max(range.g, range.b));
+        fits = smoothstep(0.2, 0.1, worst);
+    }
+    imageStore(target, tile, vec4(fits));
+}

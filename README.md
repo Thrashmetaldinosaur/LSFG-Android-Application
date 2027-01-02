@@ -44,6 +44,9 @@ generated frames into a system overlay sitting on top of the target game.
 - **Performance mode**, **HDR mode**, **anti-artifacts**, **bypass**.
 - **Screen filters stay still**: the lines or dots of a CRT or LCD filter are
   found automatically, taken out before frame generation and put back after it.
+- **Straight walls in 2D games**: with such a filter on, where the whole picture
+  scrolls as one piece, the app uses that exact movement instead of LSFG's guess,
+  which bends walls and floors made of repeating lines.
 - **Live re-init** on parameter change, serialized so concurrent slider
   releases don't drop the session.
 
