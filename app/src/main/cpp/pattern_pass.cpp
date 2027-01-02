@@ -105,7 +105,11 @@ constexpr VkDeviceSize kInverseAt = (kCurvesSize + 15) / 16 * 16;
 constexpr VkDeviceSize kUploadSize =
     kInverseAt + VkDeviceSize{kBlocks} * ScreenPattern::kPhasesY * ScreenPattern::kValues * 4;
 
-constexpr VkDeviceSize kMotionSize = 32;  // see scroll_common.glsl
+// See scroll_common.glsl.
+constexpr VkDeviceSize kMotionSize = 80, kVotesSize = 16, kTileGroupsAt = 32, kFixGroupsAt = 48, kFoundAt = 64;
+// Without a filter: after so many frames that move in another way, look in every fourth one only.
+constexpr int kLively = 60;
+constexpr int kRarely = 4;
 constexpr std::array<uint32_t, 3> kVotes{49 * 33, 9 * 9, 7 * 7};
 
 constexpr auto kSmooth = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -113,6 +117,8 @@ constexpr auto kSampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto kStorage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr auto kBuffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto kUniform = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+
+constexpr VkImageUsageFlags kImage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
 constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr VkAccessFlags2 kRead = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT;
@@ -203,33 +209,23 @@ std::optional<PatternFinder::Result> PatternFinder::poll() {
 }
 
 PatternPass::PatternPass(const Core::Device &device, const std::array<Core::Image, 2> &frames,
-                         const std::vector<Core::Image> &outputs)
-    : device_(device.handle()), extent_(frames[0].getExtent()), frames_(frames), outputs_(outputs) {
-    constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    for (auto &image : clean_) image = Core::Image(device, extent_, VK_FORMAT_R8G8B8A8_UNORM, kUsage);
-    for (auto &image : tiles_) {
-        image = Core::Image(device, {(extent_.width + 7) / 8, (extent_.height + 7) / 8}, VK_FORMAT_R8G8_UNORM, kUsage);
-    }
+                         const std::vector<Core::Image> &outputs, bool filter)
+    : device_(device.handle()), filter_(filter), extent_(frames[0].getExtent()), frames_(frames), clean_(frames),
+      generated_(outputs), outputs_(outputs) {
+    const VkExtent2D tiles{(extent_.width + 7) / 8, (extent_.height + 7) / 8};
     for (auto &image : small_) {
-        image = Core::Image(device, {(extent_.width + 3) / 4, (extent_.height + 3) / 4}, VK_FORMAT_R8_UNORM, kUsage);
+        image = Core::Image(device, {(extent_.width + 3) / 4, (extent_.height + 3) / 4}, VK_FORMAT_R8_UNORM, kImage);
     }
-    for (size_t i = 0; i < outputs_.size(); ++i) {
-        generated_.emplace_back(device, extent_, VK_FORMAT_R8G8B8A8_UNORM, kUsage);
-        scrolls_.emplace_back(device, tiles_[0].getExtent(), VK_FORMAT_R8_UNORM, kUsage);
-    }
-    void *unused = nullptr;
+    for (size_t i = 0; i < outputs_.size(); ++i) scrolls_.emplace_back(device, tiles, VK_FORMAT_R8_UNORM, kImage);
+    void *motion = nullptr;
     makeBuffer(device.getPhysicalDevice(), device_, kMotionSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, motion_, motionMemory_, &unused);
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+        0, motion_, motionMemory_, &motion);
+    std::memset(motion, 0, kMotionSize);
+    motionFound_ = reinterpret_cast<const volatile uint32_t *>(static_cast<const uint8_t *>(motion) + kFoundAt);
 
-    look_ = makeShader(kPatternLookSpv, sizeof(kPatternLookSpv), {kSmooth, kSmooth, kStorage, kSmooth, kSampled});
-    take_ = makeShader(kPatternTakeSpv, sizeof(kPatternTakeSpv), {kSmooth, kSampled, kStorage, kSampled, kSampled});
-    put_ = makeShader(kPatternPutSpv, sizeof(kPatternPutSpv),
-        {kSmooth, kSampled, kStorage, kSampled, kSampled, kSampled, kSmooth, kSmooth, kSampled, kUniform});
-    shrink_ = makeShader(kScrollSmallSpv, sizeof(kScrollSmallSpv), {kSmooth, kStorage});
-    vote_ = makeShader(kScrollVoteSpv, sizeof(kScrollVoteSpv), {kBuffer, kSmooth, kSmooth, kSmooth, kSmooth});
-    match_ = makeShader(kScrollMatchSpv, sizeof(kScrollMatchSpv), {kBuffer, kSmooth, kSmooth, kStorage});
-
-    const auto sets = static_cast<uint32_t>(2 * (4 + outputs_.size()) + 3 + outputs_.size());
+    const auto sets = static_cast<uint32_t>(2 * (4 + outputs_.size()) + 4 + 2 * outputs_.size());
     const std::array<VkDescriptorPoolSize, 5> sizes{
         {{kSmooth, 4 * sets}, {kSampled, 5 * sets}, {kStorage, sets}, {kBuffer, sets}, {kUniform, sets}}};
     const VkDescriptorPoolCreateInfo poolInfo{
@@ -249,6 +245,31 @@ PatternPass::PatternPass(const Core::Device &device, const std::array<Core::Imag
         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
     };
     check(vkCreateSampler(device_, &samplerInfo, nullptr, &sampler_), "Failed to create pattern sampler");
+    if (filter_) makeFilter(device);
+
+    shrink_ = makeShader(kScrollSmallSpv, sizeof(kScrollSmallSpv), {kSmooth, kStorage});
+    vote_ = makeShader(kScrollVoteSpv, sizeof(kScrollVoteSpv), {kBuffer, kSmooth, kSmooth, kSmooth, kSmooth});
+    match_ = makeShader(kScrollMatchSpv, sizeof(kScrollMatchSpv), {kBuffer, kSmooth, kSmooth, kStorage});
+    for (size_t i = 0; i < 2; ++i) shrinkSets_[i] = makeSet(shrink_, {&clean_[i], &small_[i]});
+    voteSet_ = makeSet(vote_, {nullptr, &small_[0], &small_[1], &clean_[0], &clean_[1]});
+    for (const auto &image : scrolls_) matchSets_.push_back(makeSet(match_, {nullptr, &clean_[0], &clean_[1], &image}));
+    if (filter_) return;
+    decide_ = makeShader(kScrollDecideSpv, sizeof(kScrollDecideSpv), {kBuffer, kSmooth});
+    fix_ = makeShader(kScrollFixSpv, sizeof(kScrollFixSpv), {kStorage, kSmooth, kSmooth, kSampled, kUniform});
+    decideSet_ = makeSet(decide_, {nullptr, &clean_[0]});
+    for (size_t i = 0; i < outputs_.size(); ++i) {
+        fixSets_.push_back(makeSet(fix_, {&outputs_[i], &clean_[0], &clean_[1], &scrolls_[i], nullptr}));
+    }
+}
+
+void PatternPass::makeFilter(const Core::Device &device) {
+    for (auto &image : clean_) image = Core::Image(device, extent_, VK_FORMAT_R8G8B8A8_UNORM, kImage);
+    for (auto &image : generated_) image = Core::Image(device, extent_, VK_FORMAT_R8G8B8A8_UNORM, kImage);
+    for (auto &image : tiles_) image = Core::Image(device, scrolls_[0].getExtent(), VK_FORMAT_R8G8_UNORM, kImage);
+    look_ = makeShader(kPatternLookSpv, sizeof(kPatternLookSpv), {kSmooth, kSmooth, kStorage, kSmooth, kSampled});
+    take_ = makeShader(kPatternTakeSpv, sizeof(kPatternTakeSpv), {kSmooth, kSampled, kStorage, kSampled, kSampled});
+    put_ = makeShader(kPatternPutSpv, sizeof(kPatternPutSpv),
+        {kSmooth, kSampled, kStorage, kSampled, kSampled, kSampled, kSmooth, kSmooth, kSampled, kUniform});
     for (auto &tables : tables_) {
         makeBuffer(device.getPhysicalDevice(), device_, kUploadSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0,
             tables.upload, tables.memory, &tables.data);
@@ -266,9 +287,6 @@ PatternPass::PatternPass(const Core::Device &device, const std::array<Core::Imag
                 &frames_[0], &clean_[0], &clean_[1], &scrolls_[i], nullptr}));
         }
     }
-    for (size_t i = 0; i < 2; ++i) shrinkSets_[i] = makeSet(shrink_, {&clean_[i], &small_[i]});
-    voteSet_ = makeSet(vote_, {nullptr, &small_[0], &small_[1], &clean_[0], &clean_[1]});
-    for (const auto &image : scrolls_) matchSets_.push_back(makeSet(match_, {nullptr, &clean_[0], &clean_[1], &image}));
 }
 
 PatternPass::~PatternPass() {
@@ -279,7 +297,7 @@ PatternPass::~PatternPass() {
     vkDestroyBuffer(device_, motion_, nullptr);
     vkFreeMemory(device_, motionMemory_, nullptr);
     vkDestroySampler(device_, sampler_, nullptr);
-    for (const auto *shader : {&look_, &take_, &put_, &shrink_, &vote_, &match_}) {
+    for (const auto *shader : {&look_, &take_, &put_, &shrink_, &vote_, &match_, &decide_, &fix_}) {
         vkDestroyPipeline(device_, shader->pipeline, nullptr);
         vkDestroyPipelineLayout(device_, shader->layout, nullptr);
         vkDestroyDescriptorSetLayout(device_, shader->set, nullptr);
@@ -412,7 +430,7 @@ void PatternPass::dispatch(VkCommandBuffer commands, const Shader &shader, VkDes
 void PatternPass::findScroll(VkCommandBuffer commands, size_t frame) {
     dispatch(commands, shrink_, shrinkSets_[frame], small_[frame], {16, 4});
     barrier(commands, kCompute, kRead, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdFillBuffer(commands, motion_, 0, VK_WHOLE_SIZE, 0);
+    vkCmdFillBuffer(commands, motion_, 0, kVotesSize, 0);
     barrier(commands, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kCompute, kRead | kWrite);
     for (size_t stage = 0; stage < kVotes.size(); ++stage) {
         barrier(commands, kCompute, kWrite, kCompute, kRead | kWrite);
@@ -422,7 +440,34 @@ void PatternPass::findScroll(VkCommandBuffer commands, size_t frame) {
     }
 }
 
+// Without a filter.
+bool PatternPass::lookForScroll(VkCommandBuffer commands, size_t frame) {
+    if (const uint32_t found = *motionFound_; found != found_) {
+        found_ = found;
+        framesSince_ = 0;
+    } else {
+        ++framesSince_;
+    }
+    if (framesSince_ > kLively && framesSince_ % kRarely != 0) return false;
+    if (!looked_) dispatch(commands, shrink_, shrinkSets_[frame ^ 1], small_[frame ^ 1], {16, 4});
+    findScroll(commands, frame);
+    barrier(commands, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | kCompute, kWrite, kCompute, kRead | kWrite);
+    bind(commands, decide_, decideSet_);
+    vkCmdDispatch(commands, 1, 1, 1);
+    barrier(commands, kCompute, kWrite, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | kCompute,
+        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | kRead);
+    return true;
+}
+
 void PatternPass::take(VkCommandBuffer commands, size_t frame) {
+    push_.newest = static_cast<int32_t>(frame);
+    if (!filter_) {
+        for (auto &image : small_) {
+            if (image.getLayout() == VK_IMAGE_LAYOUT_UNDEFINED) barrier(commands, kCompute, 0, kCompute, kWrite, &image);
+        }
+        looked_ = lookForScroll(commands, frame);
+        return;
+    }
     if (frames_[frame].isExternalShared()) frames_[frame].setLayout(VK_IMAGE_LAYOUT_GENERAL);  // by the handover
     if (!uploaded_) upload(commands);
     for (auto *images : {&tiles_, &clean_, &small_}) {
@@ -430,7 +475,6 @@ void PatternPass::take(VkCommandBuffer commands, size_t frame) {
             if (image.getLayout() == VK_IMAGE_LAYOUT_UNDEFINED) barrier(commands, kCompute, 0, kCompute, kWrite, &image);
         }
     }
-    push_.newest = static_cast<int32_t>(frame);
     dispatch(commands, look_, tables_[current_].look[frame], tiles_[frame], {16, 4});
     dispatch(commands, take_, tables_[current_].take[frame], clean_[frame], {16, 4});
     findScroll(commands, frame);
@@ -440,6 +484,16 @@ void PatternPass::put(VkCommandBuffer commands, size_t frame, size_t output, flo
     if (outputs_[output].isExternalShared()) outputs_[output].setLayout(VK_IMAGE_LAYOUT_GENERAL);  // by the handover
     push_.newest = static_cast<int32_t>(frame);
     push_.time = time;
+    if (!filter_) {
+        if (!looked_) return;
+        barrier(commands, kCompute, kRead | kWrite, kCompute, kRead | kWrite, &scrolls_[output]);
+        bind(commands, match_, matchSets_[output]);
+        vkCmdDispatchIndirect(commands, motion_, kTileGroupsAt);
+        barrier(commands, kCompute, kWrite, kCompute, kRead | kWrite, &outputs_[output]);
+        bind(commands, fix_, fixSets_[output]);
+        vkCmdDispatchIndirect(commands, motion_, kFixGroupsAt);
+        return;
+    }
     dispatch(commands, match_, matchSets_[output], scrolls_[output], {16, 4});
     dispatch(commands, put_, tables_[current_].put[output], outputs_[output], {8, 8});
 }

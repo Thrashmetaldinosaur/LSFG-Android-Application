@@ -1,0 +1,24 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// Without a filter pattern: corrects a generated frame where the whole picture moves as one
+// (see scroll_match.comp), and leaves the rest alone. One of its tiles each.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba8) uniform image2D target;
+layout(set = 0, binding = 1) uniform sampler2D clean0;
+layout(set = 0, binding = 2) uniform sampler2D clean1;
+layout(set = 0, binding = 3) uniform texture2D scrolls;
+layout(set = 0, binding = 4) uniform Motion {
+    uvec4 best;
+    vec4 reach;
+} motion;
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    float share = texelFetch(scrolls, ivec2(gl_WorkGroupID.xy), 0).r;
+    if (share == 0.0 || any(greaterThanEqual(at, imageSize(target)))) return;
+    vec2 there = vec2(at) + 0.5, size = vec2(imageSize(target));
+    vec3 color = 0.5 * (textureLod(clean0, (there + motion.reach.xy) / size, 0.0).rgb
+                      + textureLod(clean1, (there + motion.reach.zw) / size, 0.0).rgb);
+    if (share < 1.0) color = mix(imageLoad(target, at).rgb, color, share);
+    imageStore(target, at, vec4(color, 1.0));
+}

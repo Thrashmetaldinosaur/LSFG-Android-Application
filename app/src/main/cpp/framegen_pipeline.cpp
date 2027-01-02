@@ -119,6 +119,7 @@ public:
         connect(inputs_, outputs_);
         if (!config.hdr && config.format == VK_FORMAT_R8G8B8A8_UNORM) {
             finder_ = std::make_unique<PatternFinder>(vk_.device, config.extent);
+            pattern_ = std::make_unique<PatternPass>(vk_.device, inputs_, outputs_, false);
         }
     }
 
@@ -246,22 +247,22 @@ private:
         if (!news_ || presents_ < patternSince_ + submissions_.size()) return false;
         const auto news = std::exchange(news_, std::nullopt);
         patternSince_ = presents_ + 1;
-        if (news->pattern && pattern_ != nullptr) {
+        if (news->pattern && pattern_->filter()) {
             pattern_->setPattern(*news->pattern);
             return false;
         }
-        if (!news->pattern && pattern_ == nullptr) return false;
+        if (!news->pattern && !pattern_->filter()) return false;
         waitIdle();
         if (news->pattern) {
             __android_log_print(ANDROID_LOG_INFO, "lsfg-vk-pattern", "filter pattern of %.3f x %.3f pixels: kept still",
                 news->pattern->periodX, news->pattern->periodY);
-            pattern_ = std::make_unique<PatternPass>(vk_.device, inputs_, outputs_);
+            pattern_ = std::make_unique<PatternPass>(vk_.device, inputs_, outputs_, true);
             pattern_->setPattern(*news->pattern);
             connect({pattern_->clean(0), pattern_->clean(1)}, pattern_->generated());
         } else {
             __android_log_print(ANDROID_LOG_INFO, "lsfg-vk-pattern", "no filter pattern any more");
             connect(inputs_, outputs_);
-            pattern_.reset();
+            pattern_ = std::make_unique<PatternPass>(vk_.device, inputs_, outputs_, false);
         }
         return true;
     }

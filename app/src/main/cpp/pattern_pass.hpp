@@ -2,8 +2,8 @@
 
 // Takes the pattern of a CRT or LCD filter (screen_pattern.hpp) out of the real frames
 // before framegen works on them, and puts it into the generated ones. On the way it also
-// corrects these where the picture moves as one piece (scroll_common.glsl). Runs on
-// framegen's device, as part of its command buffers.
+// corrects these where the picture moves as one piece (scroll_common.glsl). Without such a
+// filter, that is all it does. Runs on framegen's device, as part of its command buffers.
 
 #include "screen_pattern.hpp"
 
@@ -69,13 +69,15 @@ private:
 
 class PatternPass {
 public:
+    // Without a filter, framegen works on the frames and outputs themselves.
     PatternPass(const LSFG::Core::Device &device, const std::array<LSFG::Core::Image, 2> &frames,
-                const std::vector<LSFG::Core::Image> &outputs);
+                const std::vector<LSFG::Core::Image> &outputs, bool filter);
     ~PatternPass();
     PatternPass(const PatternPass &) = delete;
     PatternPass &operator=(const PatternPass &) = delete;
 
-    // The GPU must be done with everything from before the last call.
+    bool filter() const { return filter_; }
+    // With a filter. The GPU must be done with everything from before the last call.
     void setPattern(const ScreenPattern &pattern);
 
     const LSFG::Core::Image &clean(size_t frame) const { return clean_[frame]; }
@@ -106,13 +108,16 @@ private:
     Shader makeShader(const uint32_t *code, size_t size, std::vector<VkDescriptorType> types);
     // Without an image: the movement.
     VkDescriptorSet makeSet(const Shader &shader, std::initializer_list<const LSFG::Core::Image *> images);
+    void makeFilter(const LSFG::Core::Device &device);
     void upload(VkCommandBuffer commands);
     void bind(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set);
     void dispatch(VkCommandBuffer commands, const Shader &shader, VkDescriptorSet set,
                   LSFG::Core::Image &target, VkExtent2D group);
     void findScroll(VkCommandBuffer commands, size_t frame);
+    bool lookForScroll(VkCommandBuffer commands, size_t frame);
 
     VkDevice device_;
+    bool filter_;
     VkExtent2D extent_;
     std::array<LSFG::Core::Image, 2> frames_;
     std::array<LSFG::Core::Image, 2> clean_;
@@ -122,12 +127,18 @@ private:
     std::vector<LSFG::Core::Image> scrolls_;  // see scroll_match.comp
     std::vector<LSFG::Core::Image> outputs_;
     VkDescriptorPool pool_ = VK_NULL_HANDLE;
-    Shader look_, take_, put_, shrink_, vote_, match_;
+    Shader look_, take_, put_, shrink_, vote_, match_, decide_, fix_;
     std::array<VkDescriptorSet, 2> shrinkSets_{};
     VkDescriptorSet voteSet_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> matchSets_;
+    VkDescriptorSet decideSet_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSet> fixSets_;
     VkBuffer motion_ = VK_NULL_HANDLE;  // see scroll_common.glsl
     VkDeviceMemory motionMemory_ = VK_NULL_HANDLE;
+    const volatile uint32_t *motionFound_ = nullptr;
+    uint32_t found_ = 0;
+    int framesSince_ = 0;  // since the picture last moved as one, or was still
+    bool looked_ = false;  // in the newest frame
     std::array<Tables, 2> tables_;
     size_t current_ = 1;
     VkSampler sampler_ = VK_NULL_HANDLE;

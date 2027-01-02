@@ -17,10 +17,8 @@ void main() {
     vec4 reach = push.newest == 1 ? vec4(older, newest) : vec4(newest, older);
     if (tile == ivec2(0)) motion.reach = reach;
     if (any(greaterThanEqual(tile, imageSize(target)))) return;
-    float best = float(motion.best[2] >> 12), none = float(motion.best.w);
-    float explains = (best - none) / max(1048575.0 - none, 1.0);
     float fits = 0.0;
-    if (explains > 0.3 && dot(move, move) > 0.25) {
+    if (scrolls()) {
         vec2 size = vec2(textureSize(clean0, 0));
         vec4 from = reach / size.xyxy;
         float worst = 0.0;

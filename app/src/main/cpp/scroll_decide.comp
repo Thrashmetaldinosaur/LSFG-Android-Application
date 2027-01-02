@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "scroll_common.glsl"
+// Without a filter pattern: how much there is to do for the generated frames. Nothing, unless
+// the picture moves as one piece.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 1) uniform sampler2D clean0;
+
+void main() {
+    bool now = scrolls();
+    uvec2 tiles = uvec2(textureSize(clean0, 0) + 7) / 8u;
+    motion.tileGroups = now ? uvec4((tiles + uvec2(15, 3)) / uvec2(16, 4), 1, 0) : uvec4(0);
+    motion.fixGroups = now ? uvec4(tiles, 1, 0) : uvec4(0);
+    // Keep looking in every frame while the picture scrolls, or is still and may start to.
+    if (now || motion.best.w > uint(0.95 * 1048575.0)) ++motion.found;
+}

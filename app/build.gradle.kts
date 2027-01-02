@@ -13,8 +13,8 @@ android {
         applicationId = "com.lsfg.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.1.2-fix19"
+        versionCode = 20
+        versionName = "0.1.2-fix20"
 
         // ABI filtering is handled by the splits { abi } block below (which
         // both restricts the build set to arm64-v8a/x86_64 and emits per-ABI

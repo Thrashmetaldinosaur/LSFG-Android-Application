@@ -19,5 +19,5 @@ compile() {
     } > "$header"
 }
 
-compile pattern_pass_spv.hpp pattern_look pattern_take pattern_put scroll_small scroll_vote scroll_match
+compile pattern_pass_spv.hpp pattern_look pattern_take pattern_put scroll_small scroll_vote scroll_match scroll_decide scroll_fix
 compile sharpen_pass_spv.hpp sharpen
