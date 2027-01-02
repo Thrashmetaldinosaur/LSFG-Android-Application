@@ -31,6 +31,7 @@ class PatternFinder {
 public:
     struct Result {
         std::optional<ScreenPattern> pattern;  // nothing: there is none any more
+        bool changed = false;  // it looks different from before
     };
 
     PatternFinder(const LSFG::Core::Device &device, VkExtent2D extent);
@@ -56,7 +57,7 @@ private:
     const uint8_t *pixels_ = nullptr;
     std::optional<LSFG::Core::Fence> fence_;
     int framesToNext_ = 0;
-    int found_ = 0;  // times in a row
+    int found_ = 0;  // times in a row, looking the same
 
     std::mutex mutex_;
     std::condition_variable wake_;

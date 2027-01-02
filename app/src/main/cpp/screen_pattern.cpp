@@ -21,6 +21,11 @@ constexpr float kMinStrength = 3.0f;
 constexpr float kMaxError = 0.6f;
 constexpr float kMinWeight = 20.0f;
 constexpr float kKeepWeight = 500.0f;
+// By which share of the pattern a frame may differ from what was learned: up to the first,
+// all of that still counts, from the second on, none of it.
+constexpr double kSame = 0.03;
+constexpr double kChanged = 0.1;
+constexpr double kMinShared = 0.5;
 
 using Profile = std::array<std::vector<double>, 3>;  // mean per column or row, by channel
 
@@ -194,7 +199,7 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
     const int dx = std::max(1, static_cast<int>(std::lround(periodX_)));
     const int dy = std::max(1, static_cast<int>(std::lround(periodY_)));
     const size_t row = static_cast<size_t>(width) * 3;
-    const auto before = weight_;
+    const auto before = weight_, offsetBefore = offset_;
     constexpr float kFlat = 6.0f;
     for (int y = dy; y < height - dy; ++y) {
         const auto ph = phaseY(y, periodY_);
@@ -217,6 +222,30 @@ std::optional<ScreenPattern> PatternLearner::learn(const uint8_t *rgba, int widt
                     offset_[at + 1] += w * lt * off;
                 }
             }
+        }
+    }
+
+    // Does the pattern still look the way it was learned? An emulator can lay a veil over the
+    // whole picture, as RetroArch does at the start of a game. Mixed with what comes after,
+    // that would spoil the pattern for many more looks, so the old look counts less then.
+    double apart = 0, size = 0, both = 0, all = 0;
+    for (size_t i = 0; i < weight_.size(); ++i) {
+        const float now = weight_[i] - before[i];
+        all += now;
+        if (now < kMinWeight || before[i] < kMinWeight) continue;
+        both += now;
+        const float off = offset_[i] - offsetBefore[i];
+        apart += std::abs(off - offsetBefore[i] / before[i] * now);
+        size += std::abs(off);
+    }
+    // A scene that shares few brightness levels with the ones before says nothing about that.
+    const double apartBy = size > 0 && both > all * kMinShared ? apart / size : 0;
+    const auto trust = static_cast<float>(std::clamp((kChanged - apartBy) / (kChanged - kSame), 0.0, 1.0));
+    changed_ = trust < 0.5f;
+    if (trust < 1) {
+        for (size_t i = 0; i < weight_.size(); ++i) {
+            weight_[i] -= before[i] * (1 - trust);
+            offset_[i] -= offsetBefore[i] * (1 - trust);
         }
     }
 
@@ -283,17 +312,31 @@ ScreenPattern PatternLearner::build() const {
     for (int k = 0; k < kPhasesY * phasesX_ * 3; ++k) {
         const float *w = weight_.data() + k * kLevels, *o = offset_.data() + k * kLevels;
         float *curve = p.curve.data() + k * kLevels;
+        // Brighter never comes out darker. Where the levels disagree on that, they meet at
+        // their mean by weight, so that a level hardly seen can't push up all above it.
+        struct Level { float value, weight; int first, last; };
+        std::array<Level, kLevels> seen;
+        int n = 0;
+        for (int l = 1; l < kLevels; ++l) {
+            if (w[l] < kMinWeight) continue;
+            seen[n++] = {l * kLevelStep + o[l] / w[l], w[l], l, l};
+            for (; n > 1 && seen[n - 2].value > seen[n - 1].value; --n) {
+                const Level &a = seen[n - 2], &b = seen[n - 1];
+                const float weight = a.weight + b.weight;
+                seen[n - 2] = {(a.value * a.weight + b.value * b.weight) / weight, weight, a.first, b.last};
+            }
+        }
         // Straight lines between the levels that were seen; black stays black.
         int last = 0;
         float lastValue = 0;
         curve[0] = 0;
-        for (int l = 1; l < kLevels; ++l) {
-            if (w[l] < kMinWeight) continue;
-            const float value = std::clamp(l * kLevelStep + o[l] / w[l], lastValue, 255.0f);
-            for (int i = last + 1; i <= l; ++i) {
-                curve[i] = std::lerp(lastValue, value, static_cast<float>(i - last) / static_cast<float>(l - last));
+        for (int s = 0; s < n; ++s) {
+            const float value = std::clamp(seen[s].value, 0.0f, 255.0f);
+            for (int i = last + 1; i <= seen[s].first; ++i) {
+                curve[i] = std::lerp(lastValue, value, static_cast<float>(i - last) / static_cast<float>(seen[s].first - last));
             }
-            last = l;
+            for (int i = seen[s].first + 1; i <= seen[s].last; ++i) curve[i] = value;
+            last = seen[s].last;
             lastValue = value;
         }
         for (int l = last + 1; l < kLevels; ++l) {  // brighter than seen: keep the ratio

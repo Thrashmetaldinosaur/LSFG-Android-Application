@@ -45,6 +45,9 @@ public:
     static constexpr int kGone = 10;
     int misses() const { return misses_; }
 
+    // Whether the last frame had the pattern in another look than before.
+    bool changed() const { return changed_; }
+
 private:
     void restart(float periodX, float periodY);
     ScreenPattern build() const;
@@ -53,6 +56,7 @@ private:
     float periodY_ = 0;
     int phasesX_ = 1;
     int misses_ = 0;
+    bool changed_ = false;
     std::vector<float> weight_;
     std::vector<float> offset_;
 };

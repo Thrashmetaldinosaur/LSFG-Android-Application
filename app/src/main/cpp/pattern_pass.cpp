@@ -22,7 +22,7 @@ namespace Core = LSFG::Core;
 // Frames between two looks: until the pattern is well known, and after that.
 constexpr int kSoon = 20;
 constexpr int kLater = 120;
-constexpr int kWellKnown = 10;
+constexpr int kWellKnown = 30;  // longer than RetroArch's banner at the start of a game
 
 void check(VkResult result, const char *what) {
     if (result != VK_SUCCESS) throw LSFG::vulkan_error(result, what);
@@ -150,9 +150,9 @@ void PatternFinder::run() {
         lock.unlock();
         std::optional<Result> result;
         if (auto pattern = learner.learn(pixels_, static_cast<int>(extent_.width), static_cast<int>(extent_.height))) {
-            result = Result{std::move(pattern)};
+            result = Result{std::move(pattern), learner.changed()};
         } else if (learner.misses() == PatternLearner::kGone) {
-            result = Result{};
+            result = Result{std::nullopt};
         }
         lock.lock();
         result_ = std::move(result);
@@ -191,7 +191,7 @@ std::optional<PatternFinder::Result> PatternFinder::poll() {
             result = std::move(result_);
             result_.reset();
             state_ = State::Idle;
-            found_ = result && result->pattern ? found_ + 1 : 0;
+            found_ = result && result->pattern && !result->changed ? found_ + 1 : 0;
             framesToNext_ = found_ >= kWellKnown ? kLater : kSoon;
             return result;
         } else {
