@@ -42,6 +42,8 @@ generated frames into a system overlay sitting on top of the target game.
 - **Multiplier** 2× to 8×.
 - **Flow scale** 0.25 to 1.0.
 - **Performance mode**, **HDR mode**, **anti-artifacts**, **bypass**.
+- **Screen filters stay still**: the lines or dots of a CRT or LCD filter are
+  found automatically, taken out before frame generation and put back after it.
 - **Live re-init** on parameter change, serialized so concurrent slider
   releases don't drop the session.
 

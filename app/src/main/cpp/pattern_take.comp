@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#define GROUP_X 16
+#define GROUP_Y 4
+#define WITH_INVERSE
+#include "pattern_common.glsl"
+layout(set = 0, binding = 1) uniform texture2D source;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2D target;
+layout(set = 0, binding = 3) uniform texture2D tiles;  // from pattern_look.comp
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy), last = textureSize(source, 0) - 1;
+    if (any(greaterThan(at, last))) return;
+    vec3 color = texelFetch(source, at, 0).rgb;
+    float there = texelFetch(tiles, at / 8, 0).r;
+    if (there > 0.0) {
+        // With the neighbours: a stripe that is fully lit or dark says little by itself.
+        int phY = min(int(phaseY(at.y)), PHASES_Y - 1);
+        int left = max(at.x - 1, 0), right = min(at.x + 1, last.x);
+        vec3 sum = vec3(0.0), sure = vec3(1e-5);
+        addClean(texelFetch(source, ivec2(left, at.y), 0).rgb, phaseX(left), phY, sum, sure);
+        addClean(color, phaseX(at.x), phY, sum, sure);
+        addClean(texelFetch(source, ivec2(right, at.y), 0).rgb, phaseX(right), phY, sum, sure);
+        color = mix(color, sum / sure, there);
+    }
+    imageStore(target, at, vec4(color, 1.0));
+}

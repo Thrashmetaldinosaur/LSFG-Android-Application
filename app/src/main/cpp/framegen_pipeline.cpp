@@ -3,6 +3,8 @@
 
 #include "framegen_pipeline.hpp"
 
+#include "pattern_pass.hpp"
+
 #include "common/exception.hpp"
 #include "common/utils.hpp"
 #include "core/commandbuffer.hpp"
@@ -24,6 +26,7 @@
 #include "v3_1p/shaders/mipmaps.hpp"
 
 #include <android/hardware_buffer.h>
+#include <android/log.h>
 
 #include <algorithm>
 #include <array>
@@ -113,13 +116,10 @@ public:
         };
         inputs_ = {import(config.inputs[0]), import(config.inputs[1])};
         for (auto *ahb : config.outputs) outputs_.push_back(import(ahb));
-        levels_.resize(outputs_.size() + 1);
-
-        mipmaps_ = typename S::Mipmaps(vk_, inputs_[0], inputs_[1]);
-        for (size_t i = 0; i < alpha_.size(); ++i) {
-            alpha_[i] = typename S::Alpha(vk_, mipmaps_.getOutImages().at(i));
+        connect(inputs_, outputs_);
+        if (!config.hdr && config.format == VK_FORMAT_R8G8B8A8_UNORM) {
+            finder_ = std::make_unique<PatternFinder>(vk_.device, config.extent);
         }
-        beta_ = typename S::Beta(vk_, alpha_[0].getOutImages());
     }
 
     ~Pipeline() override { waitIdle(); }
@@ -148,15 +148,17 @@ public:
             }
             delta[i - kFirstDelta] = typename S::Delta(vk, features, betaImage, before, before1, before2);
         }
-        level->generate = typename S::Generate(vk, inputs_[0], inputs_[1],
+        level->generate = typename S::Generate(vk, from_[0], from_[1],
             gamma[6].getOutImage(), delta[2].getOutImage1(), delta[2].getOutImage2(),
-            std::vector<Core::Image>(outputs_.begin(), outputs_.begin() + generated));
+            std::vector<Core::Image>(to_.begin(), to_.begin() + generated));
         // Keep the compiled shaders, the next number needs the same ones.
         vk_.shaders = vk.shaders;
         levels_[static_cast<size_t>(generated)] = std::move(level);
     }
 
     void present(int generated) override {
+        const bool restarted = updatePattern();
+        prepare(generated);
         Level &level = *levels_.at(static_cast<size_t>(generated));
         const auto count = static_cast<size_t>(generated);
         const VkQueue queue = vk_.device.getComputeQueue();
@@ -174,9 +176,9 @@ public:
             .add(inputs_[0], VK_ACCESS_2_SHADER_READ_BIT)
             .add(inputs_[1], VK_ACCESS_2_SHADER_READ_BIT)
             .record(first);
-        mipmaps_.Dispatch(first, presents_);
-        for (size_t i = alpha_.size(); i-- > 0;) alpha_[i].Dispatch(first, presents_);
-        beta_.Dispatch(first, presents_);
+        const bool looking = finder_ != nullptr && finder_->record(first.handle(), inputs_[presents_ % 2]);
+        if (restarted) firstHalf(first, presents_ - 1);  // the frame before is still there
+        firstHalf(first, presents_);
         first.end();
         first.submit(queue, std::nullopt, {}, std::nullopt, s.firstHalfDone);
 
@@ -189,6 +191,7 @@ public:
                 if (i >= kFirstDelta) level.delta[i - kFirstDelta].Dispatch(buf, presents_, pass);
             }
             level.generate.Dispatch(buf, presents_, pass);
+            if (pattern_ != nullptr) pattern_->put(buf.handle(), presents_ % 2, pass);
             Handover release(vk_, false);
             release.add(outputs_[pass], VK_ACCESS_2_SHADER_WRITE_BIT);
             if (pass + 1 == count) {
@@ -200,6 +203,7 @@ public:
             const auto &fence = s.fences.emplace_back(vk_.device);
             buf.submit(queue, fence, {s.firstHalfDone[pass]});
         }
+        if (looking) finder_->copied(s.fences.front());
         ++presents_;
     }
 
@@ -207,6 +211,56 @@ public:
 
 private:
     static constexpr size_t kFirstDelta = 4;
+
+    // Builds the first half to read `from`, and lets the second halves write to `to`.
+    void connect(const std::array<Core::Image, 2> &from, const std::vector<Core::Image> &to) {
+        from_ = from;
+        to_ = to;
+        levels_.clear();
+        levels_.resize(outputs_.size() + 1);
+        vk_.descriptorPool = Core::DescriptorPool(vk_.device);
+        mipmaps_ = typename S::Mipmaps(vk_, from_[0], from_[1]);
+        for (size_t i = 0; i < alpha_.size(); ++i) {
+            alpha_[i] = typename S::Alpha(vk_, mipmaps_.getOutImages().at(i));
+        }
+        beta_ = typename S::Beta(vk_, alpha_[0].getOutImages());
+    }
+
+    void firstHalf(const Core::CommandBuffer &buf, uint64_t present) {
+        if (pattern_ != nullptr) pattern_->take(buf.handle(), present % 2);
+        mipmaps_.Dispatch(buf, present);
+        for (size_t i = alpha_.size(); i-- > 0;) alpha_[i].Dispatch(buf, present);
+        beta_.Dispatch(buf, present);
+    }
+
+    // Uses what was found out about the screen pattern since the last frame. Says whether
+    // the work had to be connected anew, which loses the motion history.
+    bool updatePattern() {
+        if (finder_ == nullptr) return false;
+        if (auto result = finder_->poll()) news_ = std::move(result);
+        // The older tables and a copied frame's fence are free once their submissions are.
+        if (!news_ || presents_ < patternSince_ + submissions_.size()) return false;
+        const auto news = std::exchange(news_, std::nullopt);
+        patternSince_ = presents_ + 1;
+        if (news->pattern && pattern_ != nullptr) {
+            pattern_->setPattern(*news->pattern);
+            return false;
+        }
+        if (!news->pattern && pattern_ == nullptr) return false;
+        waitIdle();
+        if (news->pattern) {
+            __android_log_print(ANDROID_LOG_INFO, "lsfg-vk-pattern", "filter pattern of %.3f x %.3f pixels: kept still",
+                news->pattern->periodX, news->pattern->periodY);
+            pattern_ = std::make_unique<PatternPass>(vk_.device, inputs_, outputs_);
+            pattern_->setPattern(*news->pattern);
+            connect({pattern_->clean(0), pattern_->clean(1)}, pattern_->generated());
+        } else {
+            __android_log_print(ANDROID_LOG_INFO, "lsfg-vk-pattern", "no filter pattern any more");
+            connect(inputs_, outputs_);
+            pattern_.reset();
+        }
+        return true;
+    }
 
     // What depends on the number of generated frames.
     struct Level {
@@ -234,6 +288,14 @@ private:
     std::vector<std::unique_ptr<Level>> levels_;  // by number of generated frames
     std::array<Submission, 8> submissions_;
     uint64_t presents_ = 0;
+
+    // What the work reads and writes: the shared images, or the ones without the pattern.
+    std::array<Core::Image, 2> from_;
+    std::vector<Core::Image> to_;
+    std::unique_ptr<PatternPass> pattern_;
+    std::unique_ptr<PatternFinder> finder_;
+    std::optional<PatternFinder::Result> news_;
+    uint64_t patternSince_ = 0;
 };
 
 } // namespace

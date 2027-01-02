@@ -81,6 +81,8 @@ add_library(lsfg-android SHARED
     device_hook.cpp
     direct_presenter.cpp
     framegen_pipeline.cpp
+    pattern_pass.cpp
+    screen_pattern.cpp
     ahb_image_bridge.cpp
     gpu_postprocess.cpp
     lsfg_render_loop.cpp
