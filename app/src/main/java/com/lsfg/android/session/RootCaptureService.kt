@@ -1,6 +1,7 @@
 package com.lsfg.android.session
 
 import android.content.Intent
+import android.os.Build
 import android.os.IBinder
 import android.view.SurfaceControl
 import com.lsfg.android.shizuku.IShizukuCaptureService
@@ -20,10 +21,17 @@ class RootCaptureService : RootService() {
             width: Int,
             height: Int,
             maxFps: Int,
+            gameFpsLimit: Int,
             callback: IShizukuFrameCallback,
         ) {
             stopCapture()
-            loop = VsyncCaptureLoop(TAG, maxFps, callback) {
+            // Only the frames of a limited game pile up. Android 12 and later can limit one.
+            val backlog = if (gameFpsLimit > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GameBacklog(TAG, targetUid, packageManager.getPackagesForUid(targetUid)?.toList().orEmpty(), gameFpsLimit)
+            } else {
+                null
+            }
+            loop = VsyncCaptureLoop(TAG, maxFps, callback, backlog) {
                 PrivilegedScreenCapture(width, height, targetUid)::captureHardwareBuffer
             }.also { it.start() }
         }

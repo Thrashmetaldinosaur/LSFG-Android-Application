@@ -58,8 +58,11 @@ generated frames into a system overlay sitting on top of the target game.
   together, to save battery. Whole fractions of the refresh rate (60 or 40 fps on a
   120 Hz screen) are evenly spaced and save the most. Others, such as 90 fps on a
   120 Hz screen, are as even as the screen allows.
+- **Keeps the rhythm through stops**: when the picture stands still and moves again, the
+  generated frames continue evenly from the first step.
 - **Game limit** (root): how many frames the game itself may draw (60, 40 or 30 fps
-  on a 120 Hz screen).
+  on a 120 Hz screen). A limited game's finished frames would pile up in front of the screen and
+  add delay, so the app lets one out early whenever the picture stands still.
 - **Frame graph HUD** with frame-time graph and a `real X fps / total Y fps`
   counter (`total = capture × multiplier` when active, `total = capture` when
   bypassed or framegen failed to initialize).

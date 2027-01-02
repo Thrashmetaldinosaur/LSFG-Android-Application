@@ -110,7 +110,7 @@ class ShizukuCaptureEngine(
             return
         }
         runCatching {
-            svc.startCapture(targetUid, width, height, maxFps, frameCallback)
+            svc.startCapture(targetUid, width, height, maxFps, 0, frameCallback)
             LsfgLog.i(TAG, "Shizuku ${if (metricsOnly) "metrics" else "capture"} started package=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {
             LsfgLog.w(TAG, "Shizuku startCapture failed", it)

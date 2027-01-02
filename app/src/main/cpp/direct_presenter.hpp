@@ -60,6 +60,15 @@ public:
     // possible). `onFramegen` picks the device. Does not wait for the GPU.
     bool present(const AhbImage &src, bool onFramegen, int64_t notBeforeNs, int64_t contentNs);
 
+    // Copies a capture into one of framegen's inputs on framegen's queue, ahead of the work
+    // that reads it: nothing has to wait for the copy. Call releaseCaptures() once the
+    // framegen device is idle again.
+    bool takeCapture(AHardwareBuffer *capture, const AhbImage &input);
+    void releaseCaptures();
+
+    // When the GPU finished the last of those copies, known after releaseCaptures().
+    int64_t captureDoneNs() const { return captureDoneNs_; }
+
     void takeTimings(const std::function<void(const Timing &)> &use);
 
 private:
@@ -87,6 +96,9 @@ private:
     uint32_t slotHeight_ = 0;
     Side own_{};
     Side framegen_{};
+    std::vector<AhbImage> captures_;  // imported on the framegen device, maybe still read
+    int captureFd_ = -1;  // signals when the last copy is done
+    int64_t captureDoneNs_ = 0;
     std::vector<Slot> slots_;
     uint64_t nextFrame_ = 1;
     std::shared_ptr<Shared> shared_;

@@ -109,9 +109,10 @@ class RootCaptureEngine(private val ctx: Context) {
             return
         }
         runCatching {
-            svc.startCapture(targetUid, width, height, maxFps, frameCallback)
+            val gameLimit = LsfgPreferences(ctx).load().gameFpsLimit
+            svc.startCapture(targetUid, width, height, maxFps, gameLimit, frameCallback)
             trustOverlay()
-            limitGame(targetUid, LsfgPreferences(ctx).load().gameFpsLimit)
+            limitGame(targetUid, gameLimit)
             LsfgLog.i(TAG, "Root ${if (metricsOnly) "metrics" else "capture"} started pkg=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {
             LsfgLog.w(TAG, "Root startCapture failed", it)
@@ -121,10 +122,10 @@ class RootCaptureEngine(private val ctx: Context) {
 
     fun stop() {
         pendingStart = null
-        limitGame(null, 0)
         stopFpsCounter()
         stopFrameGraph()
-        runCatching { service?.stopCapture() }
+        runCatching { service?.stopCapture() } // first: it can set the limit too
+        limitGame(null, 0)
         runCatching { RootService.unbind(connection) }
         service = null
         everConnected = false

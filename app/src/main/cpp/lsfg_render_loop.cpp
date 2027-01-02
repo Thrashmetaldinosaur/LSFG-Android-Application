@@ -1521,7 +1521,10 @@ void changeMultiplier(int total) {
     }
 }
 
-void waitForFramegen() { g.framegen->waitIdle(); }
+void waitForFramegen() {
+    g.framegen->waitIdle();
+    g.direct.releaseCaptures();
+}
 
 // Filters write their result with our own device or the CPU, after framegen is done.
 bool directWanted() {
@@ -2013,16 +2016,6 @@ void workerThread() {
         AHardwareBuffer *ahb = pendingFrame.ahb;
         if (ahb == nullptr) continue;
 
-        // Wrap the imported AHB (read-only from our perspective) and copy
-        // into the oldest input slot on-the-fly.
-        AhbImage src{};
-        const int rc = importAhbImage(g.vk, ahb, src);
-        if (rc != kOk) {
-            LOGW("importAhbImage failed rc=%d", rc);
-            AHardwareBuffer_release(ahb); // release queue-enqueue ref
-            continue;
-        }
-
         // Framegen tracks an internal frameIdx and treats inImg_0 as the
         // "current" frame when frameIdx % 2 == 0, inImg_1 when % 2 == 1
         // (see lsfg-vk-android/framegen/v3.1_include/v3_1/context.hpp:61).
@@ -2067,18 +2060,38 @@ void workerThread() {
             char lbl[40];
             std::snprintf(lbl, sizeof(lbl), "pre_copy_src[%llu]",
                          (unsigned long long)g.framesCopied);
-            sampleAhb(src.ahb, lbl);
+            sampleAhb(ahb, lbl);
         }
 
         const bool runFramegen = g.framegen != nullptr
                                  && !g.bypass.load(std::memory_order_relaxed)
                                  && !g.framegenAutoDisabled.load(std::memory_order_relaxed);
-        // First change after a still picture: show it right away. Pacing it would
-        // delay it by half of the (meaningless) gap since the previous change, and
-        // waiting for framegen is slow here too, because the GPU has clocked down.
-        const bool firstAfterIdle =
+        // First change after a still picture. The game goes on in the rhythm it had, so
+        // this frame gets its place in it: shown any sooner, it would stand still until the
+        // next one. Without a known rhythm it is shown right away, because pacing it would
+        // delay it by half of the (meaningless) gap since the previous change.
+        const bool afterPause =
             havePrevCaptureTimestamp &&
             pendingFrame.captureTimestampNs - prevCaptureTimestampNs > kIdleGapNs;
+        const bool firstAfterIdle = afterPause &&
+            !(captureRate.intervalNs(g.scheduler.period()) > 0 && g.scheduler.latency() > 0 &&
+              directActive());
+
+        // With the direct presenter, the capture is copied on framegen's own queue, right in
+        // front of the work that needs it. Otherwise wrap the capture for our own device
+        // (read-only from our perspective), copy it and wait for that.
+        const bool copyAhead = runFramegen && g.multiplier > 0 && !firstAfterIdle &&
+            g.framesCopied >= 8 && !gpuWantsPreLsfg() && directWanted() &&
+            directFollowsFramegen() && g.direct.takeCapture(ahb, g.inSlot[newSlot]);
+        AhbImage src{};
+        if (!copyAhead) {
+            const int rc = importAhbImage(g.vk, ahb, src);
+            if (rc != kOk) {
+                LOGW("importAhbImage failed rc=%d", rc);
+                AHardwareBuffer_release(ahb); // release queue-enqueue ref
+                continue;
+            }
+        }
 
         // Bootstrap: the very first capture has no predecessor, so seed BOTH
         // slots with the same pixels. That makes the optical flow for the first
@@ -2092,7 +2105,7 @@ void workerThread() {
                 AHardwareBuffer_release(ahb);
                 continue;
             }
-        } else {
+        } else if (!copyAhead) {
             if (!processRealFrameIntoSlot(src, g.inSlot[newSlot])) {
                 LOGW("frame input processing failed");
                 destroyAhbImage(g.vk, src);
@@ -2124,7 +2137,7 @@ void workerThread() {
             && shouldSuppressGeneratedFrames(prevLuma, pendingFrame.luma);
         prevLuma = pendingFrame.luma;
 
-        destroyAhbImage(g.vk, src);
+        if (!copyAhead) destroyAhbImage(g.vk, src);
         AHardwareBuffer_release(ahb);
 
         // PROFILE: input copy phase done.
@@ -2229,7 +2242,8 @@ void workerThread() {
                 pendingFrame.captureTimestampNs > prevCaptureTimestampNs;
             if (firstAfterIdle) suppressGeneratedFrames = true;
             if (firstAfterIdle) captureRate.reset();
-            captureRate.add(pendingFrame.captureTimestampNs, skippedCaptures);
+            if (afterPause && !firstAfterIdle) captureRate.pause(pendingFrame.captureTimestampNs);
+            else captureRate.add(pendingFrame.captureTimestampNs, skippedCaptures);
             if (!firstAfterIdle && (haveShizukuCadence || haveCaptureDelta)) {
                 // Hard floor (125 Hz) and absolute ceiling (1 Hz). The ceiling
                 // prevents the worker from sleeping for many seconds if the
@@ -2342,7 +2356,8 @@ void workerThread() {
                 const std::vector<int64_t> at = g.scheduler.plan(
                     pendingFrame.captureTimestampNs, generated,
                     static_cast<int64_t>(smoothIntervalNs), captureRate.regular(g.scheduler.period()));
-                bool first = true;
+                // The GPU may have slowed down during a pause: nothing to learn from.
+                bool first = !afterPause;
                 for (int i = 0; i <= generated; ++i) {
                     // No plan yet: as soon as possible, until the first timings are in.
                     const int64_t t = at.empty() ? 0 : at[static_cast<size_t>(i)];
@@ -2463,10 +2478,18 @@ void workerThread() {
             prof.samples++;
             const int64_t typicalNs = captureRate.typicalNs(g.scheduler.period());
             if ((g.autoMultiplier || capHz > 0) && timed && typicalNs > 0 && !suppressGeneratedFrames) {
-                const int64_t framegenNs =
+                int64_t framegenNs =
                     std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();
-                const int64_t otherNs =
+                int64_t otherNs =
                     std::chrono::duration_cast<ns>(tPresentDone - frameWorkStartedAt).count();
+                if (copyAhead && framegenNs > 0) {
+                    // The copy waits for the game's own GPU work. That happens once per
+                    // frame, whatever the multiplier is.
+                    const int64_t copyNs = std::clamp<int64_t>(g.direct.captureDoneNs() -
+                        std::chrono::duration_cast<ns>(tPresentDone.time_since_epoch()).count(), 0, framegenNs);
+                    framegenNs -= copyNs;
+                    otherNs += copyNs;
+                }
                 const int want = autoMultiplier.update(
                     typicalNs,
                     g.scheduler.step(), g.multiplier + 1, otherNs, framegenNs,

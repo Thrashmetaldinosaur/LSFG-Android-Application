@@ -38,6 +38,9 @@ public:
         last_ = captureNs;
     }
 
+    // The picture stood still until this capture. That says nothing about the game's rhythm.
+    void pause(int64_t captureNs) { last_ = captureNs; }
+
     // 0 for the first two frames. A gap of two frames counts as two: the game
     // skipped one, and its rhythm goes on as before. Other long gaps are left out if
     // the game is regular.

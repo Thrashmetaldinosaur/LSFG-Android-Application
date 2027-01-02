@@ -20,6 +20,7 @@ class VsyncCaptureLoop(
     private val tag: String,
     private val maxFps: Int,
     private val callback: IShizukuFrameCallback,
+    private val backlog: GameBacklog? = null,
     private val createCapture: () -> () -> HardwareBuffer?,
 ) {
     private val thread = HandlerThread("lsfg-capture", Process.THREAD_PRIORITY_URGENT_DISPLAY)
@@ -62,6 +63,8 @@ class VsyncCaptureLoop(
     fun stop() {
         running = false
         thread.quitSafely()
+        // The backlog must not set the limit after this.
+        if (Thread.currentThread() !== thread) thread.join(100)
     }
 
     private fun fail(message: String, e: Throwable) {
@@ -88,6 +91,7 @@ class VsyncCaptureLoop(
 
             val minGapNs = 1_000_000_000L / maxFps.coerceIn(15, 240)
             if (frameTimeNanos - lastCaptureNs < minGapNs * 9 / 10) return
+            if (cadence.resting) backlog?.whileStill(frameTimeNanos, refreshNs)
             if (!cadence.shouldCapture(refreshIndex)) return
             captureOnce(frameTimeNanos)
         }

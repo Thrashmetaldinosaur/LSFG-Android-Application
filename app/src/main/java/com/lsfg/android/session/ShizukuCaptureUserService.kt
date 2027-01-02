@@ -13,6 +13,7 @@ class ShizukuCaptureUserService : IShizukuCaptureService.Stub() {
         width: Int,
         height: Int,
         maxFps: Int,
+        gameFpsLimit: Int,
         callback: IShizukuFrameCallback,
     ) {
         stopCapture()

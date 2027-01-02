@@ -6,6 +6,7 @@
 #include <android/log.h>
 #include <android/sync.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <chrono>
 #include <deque>
@@ -205,6 +206,7 @@ void DirectPresenter::drop(Side &side) {
     if (side.vk.device != VK_NULL_HANDLE) {
         auto &fn = side.vk.fn;
         finish(side);
+        if (&side == &framegen_) releaseCaptures();
         for (auto &[ahb, image] : side.images) destroyAhbImage(side.vk, image);
         for (auto &s : side.semaphores) {
             if (s != VK_NULL_HANDLE) fn.vkDestroySemaphore(side.vk.device, s, nullptr);
@@ -357,6 +359,38 @@ int DirectPresenter::copy(Side &side, VkImage src, VkImage dst, VkExtent2D exten
         return -2;
     }
     return fd;
+}
+
+bool DirectPresenter::takeCapture(AHardwareBuffer *capture, const AhbImage &input) {
+    if (framegen_.vk.device == VK_NULL_HANDLE) return false;
+    if (captures_.size() >= 4) {
+        finish(framegen_);
+        releaseCaptures();
+    }
+    const AhbImage *to = imageFor(framegen_, input.ahb);
+    AhbImage from{};
+    if (to == nullptr || importAhbImage(framegen_.vk, capture, from) != kOk) return false;
+    AHardwareBuffer_acquire(capture);
+    captures_.push_back(from);
+    int done = copy(framegen_, from.image, to->image, {
+        std::min(from.extent.width, to->extent.width),
+        std::min(from.extent.height, to->extent.height)});
+    if (done < -1) return false;
+    closeFd(captureFd_);
+    captureFd_ = done;
+    captureDoneNs_ = 0;
+    return true;
+}
+
+void DirectPresenter::releaseCaptures() {
+    if (captureFd_ >= 0) captureDoneNs_ = signalTime(captureFd_);
+    closeFd(captureFd_);
+    for (auto &image : captures_) {
+        AHardwareBuffer *const ahb = image.ahb;
+        destroyAhbImage(framegen_.vk, image);
+        AHardwareBuffer_release(ahb);
+    }
+    captures_.clear();
 }
 
 bool DirectPresenter::present(const AhbImage &src, bool onFramegen, int64_t notBeforeNs,

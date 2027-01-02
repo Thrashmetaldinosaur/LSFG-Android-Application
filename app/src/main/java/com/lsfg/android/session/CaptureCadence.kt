@@ -10,6 +10,10 @@ import kotlin.math.roundToInt
  * refreshes on average, it asks for those only. A missing picture is looked for
  * again on the next refresh, because games under load are often just late.
  *
+ * While the picture stands still the rhythm is kept too: a game goes on drawing in the
+ * same rhythm. Watching every refresh then would make the first pictures after the pause
+ * late, because each extra look takes GPU time.
+ *
  * Hiccups must not end the rhythm: watching every refresh costs the GPU time that
  * the game needs, which causes more hiccups. Only pictures that keep missing, or
  * extra looks in between (every [PROBE_EVERY] pictures) that keep finding
@@ -33,10 +37,16 @@ class CaptureCadence {
     private var lateInRow = 0
     private var hitsInRow = 0
     private var gone = 0
+    private var goneInRow = 0
+    /** Nothing new for a while: the picture stands still. */
+    var resting = false
+        private set
+    private var settling = false // just went on after that, maybe on another beat
 
     fun shouldCapture(refresh: Long): Boolean {
         if (divisor == 1) return true
         probing = false
+        if (resting) return refresh >= next
         if (sinceProbe >= PROBE_EVERY && refresh == next - 1) {
             probing = true
             return true
@@ -50,15 +60,33 @@ class CaptureCadence {
             if (isNew) watch(refresh)
             return
         }
+        if (resting) {
+            if (isNew) {
+                resting = false
+                goneInRow = 0
+                gone = 0
+                retrying = false
+                settling = true
+                sinceProbe = PROBE_EVERY // check the beat right away
+                if (divisor == 2) while (next <= refresh) next += 2 else next = refresh + divisor
+            } else {
+                // A slow game can go on in between, so look more often there.
+                while (next <= refresh) next += if (divisor % 2 == 0) 2 else 1
+            }
+            return
+        }
         if (probing) {
             sinceProbe = 0
             foundEarly = isNew // the next capture tells what it was
-            if (!isNew) extraFound = 0
+            if (!isNew) {
+                extraFound = 0
+                settling = false
+            }
             return
         }
         if (foundEarly) {
             foundEarly = false
-            sinceProbe = PROBE_EVERY - 3 // look again soon
+            sinceProbe = if (settling) PROBE_EVERY else PROBE_EVERY - 3 // look again soon
             if (isNew) {
                 // Something new on both: the game got faster.
                 if (++extraFound >= EXTRA_LIMIT) {
@@ -69,9 +97,10 @@ class CaptureCadence {
                 // Nothing since: this picture just came early.
                 extraFound = 0
                 while (next <= refresh) next += divisor
-                if (++earlyInRow >= SHIFT_AFTER) {
+                if (++earlyInRow >= if (settling) 2 else SHIFT_AFTER) {
                     next-- // always early: that is the beat now
                     earlyInRow = 0
+                    settling = false
                 }
                 return
             }
@@ -84,11 +113,17 @@ class CaptureCadence {
                 retrying = true // `next` stays, so the next refresh is captured
                 return
             }
+            if (++goneInRow >= REST_AFTER) {
+                resting = true
+                next = refresh - 1 + divisor // on the beat again, this was the look after it
+                return
+            }
             if (++gone >= GONE_LIMIT) {
                 watchAll()
                 return
             }
         } else {
+            goneInRow = 0
             sinceProbe++
             if (++hitsInRow >= STEADY_AFTER) gone = 0
             lateInRow = if (retrying) lateInRow + 1 else 0
@@ -123,6 +158,9 @@ class CaptureCadence {
         lateInRow = 0
         hitsInRow = 0
         gone = 0
+        goneInRow = 0
+        resting = false
+        settling = false
     }
 
     private fun watchAll() {
@@ -135,6 +173,7 @@ class CaptureCadence {
         const val TOLERANCE = 0.15
         const val SHIFT_AFTER = 4
         const val GONE_LIMIT = 8
+        const val REST_AFTER = 3
         const val STEADY_AFTER = 12
         const val PROBE_EVERY = 30
         const val EXTRA_LIMIT = 3
