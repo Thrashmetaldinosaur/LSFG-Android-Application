@@ -30,7 +30,6 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         gameFpsLimit = 0,
         flowScale = 1.0f,
         performanceMode = true,
-        hdrMode = false,
         antiArtifacts = false,
         fullResCapture = false,
         precision = Precision.FULL,

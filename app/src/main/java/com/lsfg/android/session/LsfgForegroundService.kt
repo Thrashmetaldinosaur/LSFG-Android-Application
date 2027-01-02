@@ -407,7 +407,7 @@ class LsfgForegroundService : Service() {
                         multiplier = if (cfg.autoMultiplier) 0 else cfg.multiplier,
                         flowScale = cfg.flowScale,
                         performance = cfg.performanceMode,
-                        hdr = cfg.hdrMode,
+                        hdr = false, // frames are captured and shown in 8 bits
                         antiArtifacts = cfg.antiArtifacts,
                         framegenFp16 = cfg.precision != Precision.FULL,
                         framegenMixed = cfg.precision == Precision.MIXED,
@@ -651,7 +651,7 @@ class LsfgForegroundService : Service() {
 
     /**
      * Tear down and re-create the native LSFG context so a parameter change from
-     * the live drawer (multiplier, flow scale, performance/HDR switch) actually
+     * the live drawer (multiplier, flow scale, performance switch) actually
      * takes effect. The shaders and pipeline state are baked at initContext time;
      * there's no in-place update path.
      *
@@ -701,7 +701,7 @@ class LsfgForegroundService : Service() {
                 pendingReinitH = 0
                 val cfg = LsfgPreferences(this).load()
                 val (renderW, renderH) = renderSize(targetW, targetH, cfg)
-                LsfgLog.i(TAG, "Re-init LSFG context pass=$pass ${targetW}x${targetH} multiplier=${cfg.multiplier} flowScale=${cfg.flowScale} perf=${cfg.performanceMode} hdr=${cfg.hdrMode}")
+                LsfgLog.i(TAG, "Re-init LSFG context pass=$pass ${targetW}x${targetH} multiplier=${cfg.multiplier} flowScale=${cfg.flowScale} perf=${cfg.performanceMode}")
 
                 if (lsfgContextActive) {
                     // Stop pushing new captures BEFORE we tear down the native
@@ -728,7 +728,7 @@ class LsfgForegroundService : Service() {
                         multiplier = if (cfg.autoMultiplier) 0 else cfg.multiplier,
                         flowScale = cfg.flowScale,
                         performance = cfg.performanceMode,
-                        hdr = cfg.hdrMode,
+                        hdr = false, // frames are captured and shown in 8 bits
                         antiArtifacts = cfg.antiArtifacts,
                         framegenFp16 = cfg.precision != Precision.FULL,
                         framegenMixed = cfg.precision == Precision.MIXED,

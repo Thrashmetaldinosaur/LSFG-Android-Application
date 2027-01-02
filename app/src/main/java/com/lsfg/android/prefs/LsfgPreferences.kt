@@ -17,7 +17,6 @@ data class LsfgConfig(
     val gameFpsLimit: Int,
     val flowScale: Float,
     val performanceMode: Boolean,
-    val hdrMode: Boolean,
     val antiArtifacts: Boolean,
     /** Capture at the full screen resolution instead of at most 1080 lines on the short side. */
     val fullResCapture: Boolean,
@@ -196,7 +195,6 @@ class LsfgPreferences(ctx: Context) {
         ).coerceIn(0, 240),
         flowScale = prefs.getFloat(KEY_FLOW_SCALE, 1.0f).coerceIn(0.25f, 1.0f),
         performanceMode = prefs.getBoolean(KEY_PERF, true),
-        hdrMode = prefs.getBoolean(KEY_HDR, false),
         antiArtifacts = prefs.getBoolean(KEY_ANTI_ARTIFACTS, false),
         fullResCapture = prefs.getBoolean(KEY_FULL_RES_CAPTURE, false),
         precision = when {
@@ -263,7 +261,6 @@ class LsfgPreferences(ctx: Context) {
     fun setMultiplier(value: Int) = prefs.edit().putInt(KEY_MULTIPLIER, value).apply()
     fun setFlowScale(value: Float) = prefs.edit().putFloat(KEY_FLOW_SCALE, value).apply()
     fun setPerformance(value: Boolean) = prefs.edit().putBoolean(KEY_PERF, value).apply()
-    fun setHdr(value: Boolean) = prefs.edit().putBoolean(KEY_HDR, value).apply()
     fun setFullResCapture(value: Boolean) = prefs.edit().putBoolean(KEY_FULL_RES_CAPTURE, value).apply()
     fun setAntiArtifacts(value: Boolean) = prefs.edit().putBoolean(KEY_ANTI_ARTIFACTS, value).apply()
     fun setPrecision(value: Precision) = prefs.edit()
@@ -346,7 +343,6 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_TILE_ADDED = "qs_tile_added"
         private const val KEY_FLOW_SCALE = "flow_scale"
         private const val KEY_PERF = "performance"
-        private const val KEY_HDR = "hdr"
         private const val KEY_FULL_RES_CAPTURE = "full_res_capture"
         private const val KEY_ANTI_ARTIFACTS = "anti_artifacts"
         private const val KEY_FRAMEGEN_FP16 = "framegen_fp16"

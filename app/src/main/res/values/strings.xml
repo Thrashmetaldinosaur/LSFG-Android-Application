@@ -64,8 +64,8 @@
     <string name="overlay_mode_drawer">Pull-out panel</string>
     <string name="section_hud">HUD</string>
     <string name="section_trusted_overlay">Touch pass-through</string>
-    <string name="param_trusted_overlay">Trusted overlay (Accessibility)</string>
-    <string name="param_trusted_overlay_desc">Hosts the overlay as a trusted accessibility surface so taps reach the app underneath on strict devices (e.g. Orange Pi 5 Ultra) where they would otherwise be blocked. Trade-off: while a session is running the overlay covers the status bar and navigation bar — you cannot pull down notifications or tap home/back. Leave OFF if your device passes taps already; turn ON only when you cannot tap through. Requires the LSFG accessibility service to be enabled.</string>
+    <string name="param_trusted_overlay">Let taps through to the game</string>
+    <string name="param_trusted_overlay_desc">Turn this on only if taps do not reach the game while LSFG runs. Needs the LSFG accessibility service. While LSFG runs, you then can\'t pull down notifications or use the home and back buttons. Applies to the next session.</string>
     <string name="section_capture_mode">Capture mode</string>
     <string name="capture_mode_mediaprojection">MediaProjection</string>
     <string name="capture_mode_shizuku">Shizuku capture</string>
@@ -94,8 +94,6 @@
     <string name="param_flow_scale_desc">Internal motion estimation resolution. Lower = faster but less accurate.</string>
     <string name="param_performance_mode">Performance mode (LSFG 3.1P)</string>
     <string name="param_performance_mode_desc">Use the faster, lower-quality shader variant. Recommended on mid-range GPUs.</string>
-    <string name="param_hdr">HDR mode</string>
-    <string name="param_hdr_desc">Enable only if your device and game output HDR.</string>
     <string name="param_full_res">Full-resolution capture</string>
     <string name="param_full_res_desc">Sharper on screens with more than 1080 lines, but much slower. When off, the game is captured at 1080 lines and scaled up. Applies to the next session.</string>
     <string name="param_anti_artifacts">Anti-artifacts Mode</string>
@@ -106,7 +104,7 @@
     <string name="precision_mixed">Mixed</string>
     <string name="precision_light">Light</string>
     <string name="param_sharpness">Sharpening</string>
-    <string name="param_sharpness_desc">Makes the whole picture crisper, game and generated frames alike. Good for games that run at a low resolution. Leave it off with a CRT or LCD filter, because it makes the lines harsher. Does nothing in HDR mode.</string>
+    <string name="param_sharpness_desc">Makes the whole picture crisper, game and generated frames alike. Good for games that run at a low resolution. Leave it off with a CRT or LCD filter, because it makes the lines harsher.</string>
     <string name="sharpness_off">Off</string>
     <string name="param_npu_post">NPU image enhancement</string>
     <string name="param_npu_post_desc_available">Runs a handcrafted NNAPI graph (unsharp-mask, detail boost, chroma clean, game crisp) entirely on the dedicated accelerator. Device: %1$s</string>

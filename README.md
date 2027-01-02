@@ -41,19 +41,21 @@ generated frames into a system overlay sitting on top of the target game.
   fed AHardwareBuffers shared from the app's session.
 - **Multiplier** 2× to 8×.
 - **Flow scale** 0.25 to 1.0.
-- **Performance mode**, **HDR mode**, **anti-artifacts**, **bypass**.
+- **Performance mode**, **anti-artifacts**, **bypass**.
 - **Screen filters stay still**: the lines or dots of a CRT or LCD filter are
   found automatically, taken out before frame generation and put back after it.
 - **Straight walls in 2D games**: where the whole picture scrolls as one piece, the
   app uses that exact movement instead of LSFG's guess, which bends walls and floors
-  made of repeating lines. Works with and without a filter, but not in HDR mode.
+  made of repeating lines. Works with and without a filter.
 - **Precision**: Full, Mixed or Light. Light uses the FP16 shaders in `Lossless.dll`, which
   need less from the GPU. Mixed keeps the shader `beta[4]` exact, an idea from
   [PocketFG](https://github.com/migueltltp/PocketFG). Only shown when your `Lossless.dll`
   holds these shaders: the one from Lossless Scaling 3.2.2 does, the one from 3.3 doesn't.
   The normal shaders this app uses are the same in both.
 - **Sharpening** (off by default): done while the frame is written to the screen buffer, in
-  place of the plain copy. Based on the idea of AMD's FidelityFX CAS.
+  place of the plain copy. Added after seeing it in
+  [PocketFG](https://github.com/migueltltp/PocketFG), and based on the idea of AMD's
+  FidelityFX CAS.
 - **Live re-init** on parameter change, serialized so concurrent slider
   releases don't drop the session.
 
@@ -316,6 +318,14 @@ hidden because the pipelines still need to be wired up and tuned end-to-end:
 - **Zero-copy output blit**: the swapchain output path covers most cases,
   but the CPU-blit fallback could be replaced with a direct AHB-to-AHB
   import for energy efficiency.
+
+## Credits
+
+- [LSFG-Android](https://github.com/FrankBarretta/LSFG-Android) by FrankBarretta: the app this
+  build is based on.
+- [PocketFG](https://github.com/migueltltp/PocketFG) by migueltltp: the idea for **Mixed**
+  precision (its "Hybrid" mode) and for adding **Sharpening**. The code for both was written
+  for this app.
 
 ## License
 

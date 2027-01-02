@@ -201,17 +201,6 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow(
-                icon = Icons.Filled.HdrOn,
-                title = stringResource(R.string.param_hdr),
-                description = stringResource(R.string.param_hdr_desc),
-                checked = state.hdrMode,
-                onCheckedChange = {
-                    prefs.setHdr(it)
-                    refreshConfigState(prefs)
-                },
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ToggleRow(
                 icon = Icons.Filled.AutoFixHigh,
                 title = stringResource(R.string.param_anti_artifacts),
                 description = stringResource(R.string.param_anti_artifacts_desc),
@@ -670,19 +659,22 @@ fun OverlayDisplayScreen(nav: NavHostController) {
         }
 
         // ---- Trusted overlay (accessibility) ---------------------------------------
-        LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_trusted_overlay), title = null)
-            Spacer(Modifier.height(4.dp))
-            ToggleRow(
-                icon = Icons.Filled.TouchApp,
-                title = stringResource(R.string.param_trusted_overlay),
-                description = stringResource(R.string.param_trusted_overlay_desc),
-                checked = state.trustedOverlay,
-                onCheckedChange = {
-                    prefs.setTrustedOverlay(it)
-                    refreshConfigState(prefs)
-                },
-            )
+        // With root the app lets touches through by itself (see TrustedOverlay).
+        if (state.captureSource != CaptureSource.ROOT) {
+            LsfgCard {
+                SectionHeader(eyebrow = stringResource(R.string.section_trusted_overlay), title = null)
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    icon = Icons.Filled.TouchApp,
+                    title = stringResource(R.string.param_trusted_overlay),
+                    description = stringResource(R.string.param_trusted_overlay_desc),
+                    checked = state.trustedOverlay,
+                    onCheckedChange = {
+                        prefs.setTrustedOverlay(it)
+                        refreshConfigState(prefs)
+                    },
+                )
+            }
         }
 
         // ---- Capture mode ----------------------------------------------------------

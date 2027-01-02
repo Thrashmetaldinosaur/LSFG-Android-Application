@@ -168,7 +168,8 @@ class SettingsDrawerOverlay(
         // See OverlayManager.show() for the trusted-overlay rationale.
         val prefs = LsfgPreferences(ctx).load()
         val a11y = LsfgAccessibilityService.instance
-        val useTrusted = prefs.trustedOverlay && a11y != null
+        val useTrusted = prefs.trustedOverlay && a11y != null &&
+            prefs.captureSource != CaptureSource.ROOT
         val hostCtx: Context = if (useTrusted) a11y!! else ctx
         val wm = hostCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         hostWindowManager = wm
@@ -389,14 +390,6 @@ class SettingsDrawerOverlay(
         ) {
             Log.i(TAG, "live: performance=$it")
             prefs.setPerformance(it)
-            liveParamsListener?.onParamsChanged()
-        })
-        frameGenSection.addView(switchRow(
-            label = "HDR mode",
-            initial = initial.hdrMode,
-        ) {
-            Log.i(TAG, "live: hdr=$it")
-            prefs.setHdr(it)
             liveParamsListener?.onParamsChanged()
         })
         frameGenSection.addView(switchRow(
