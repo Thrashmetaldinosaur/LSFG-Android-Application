@@ -174,13 +174,13 @@ private val tutorialSteps: List<TutorialStep> = listOf(
     ),
 
     TutorialStep(
-        title = "5. Frame generation & pacing — Step 1",
+        title = "5. Frame generation — Step 1",
         description = "This section gathers every setting that controls frame generation behavior.",
         image = R.drawable.tutorial_step_17,
     ),
 
     TutorialStep(
-        title = "5. Frame generation & pacing — Step 2",
+        title = "5. Frame generation — Step 2",
         description = "These are the settings I consider optimal on top-tier devices such as the Snapdragon 8 Elite Gen 5 — though Flow Scale can safely be pushed up to 1 on those chips. Even on flagship devices I recommend sticking to the Performance variant of LSFG rather than the standard one. Anti-artifacts mode is experimental and I do not recommend enabling it.",
         image = R.drawable.tutorial_step_18,
     ),

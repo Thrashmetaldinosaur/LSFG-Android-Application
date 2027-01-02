@@ -52,9 +52,14 @@ generated frames into a system overlay sitting on top of the target game.
 
 ### Pacing
 
-- **Vsync alignment** with configurable slack and per-slot budget.
-- **Pacing presets** for common targets, plus a manual target FPS cap.
-- **Queue depth**, **EMA alpha** for jitter smoothing, outlier rejection.
+- **Vsync alignment**: every frame is shown at a screen refresh of its own, evenly
+  spaced, without anything to set up.
+- **Total limit**: the most frames per second on the screen, game and generated ones
+  together, to save battery. Whole fractions of the refresh rate (60 or 40 fps on a
+  120 Hz screen) are evenly spaced and save the most. Others, such as 90 fps on a
+  120 Hz screen, are as even as the screen allows.
+- **Game limit** (root): how many frames the game itself may draw (60, 40 or 30 fps
+  on a 120 Hz screen).
 - **Frame graph HUD** with frame-time graph and a `real X fps / total Y fps`
   counter (`total = capture × multiplier` when active, `total = capture` when
   bypassed or framegen failed to initialize).
@@ -145,7 +150,7 @@ these through `reinitInFlight` / `reinitRequested` flags:
   worker that is still starting up.
 
 Anything that does **not** need a Vulkan rebuild (bypass, anti-artifacts,
-vsync period, pacing tunables, Shizuku timing) has a dedicated hot-apply JNI
+vsync period, Shizuku timing) has a dedicated hot-apply JNI
 entry — preferred whenever possible. Only parameters that change Vulkan
 allocations bump the full re-init path.
 

@@ -27,7 +27,7 @@
     <string name="nav_dll">Select DLL</string>
     <string name="nav_params">Parameters</string>
     <string name="nav_frame_gen">Frame generation</string>
-    <string name="nav_framegen_pacing">Frame generation &amp; pacing</string>
+    <string name="nav_framegen_pacing">Frame generation</string>
     <string name="nav_gpu">GPU upscaler / enhancer</string>
     <string name="nav_npu">NPU post-process</string>
     <string name="nav_cpu">CPU post-process</string>
@@ -46,7 +46,6 @@
 
     <!-- Section eyebrows -->
     <string name="section_frame_generation">Frame generation</string>
-    <string name="section_pacing">Pacing</string>
     <string name="section_quality">Quality</string>
     <string name="section_advanced">Advanced</string>
     <string name="section_gpu_scaling">GPU — Scaling</string>
@@ -83,9 +82,14 @@
     <string name="dll_reextract_button">Re-extract shaders</string>
 
     <string name="param_auto_multiplier">Automatic multiplier</string>
-    <string name="param_auto_multiplier_desc">Follows the game\'s frame rate to fill the screen\'s refresh rate. On a 120 Hz screen: 2× at 60 fps, 3× at 40 or 50, 4× at 30. Turn off to choose it yourself.</string>
-    <string name="param_limit_game_60">Limit the game to 60 fps</string>
-    <string name="param_limit_game_60_desc">Saves GPU power in games and emulators that draw more than 60 frames a second. Works from the next start of LSFG.\n\nRetroArch: first set Settings → Video → Synchronization → Vertical Sync Swap Interval to 1. On Auto, games would run at half speed.</string>
+    <string name="param_auto_multiplier_desc">Adds as many frames as it takes to reach your screen\'s refresh rate, or the total limit below. On a 120 Hz screen: 2× at 60 fps, 3× at 40 or 50, 4× at 30. Turn off to choose it yourself.</string>
+    <string name="param_game_limit">Game limit</string>
+    <string name="param_game_limit_desc">The most frames per second the game itself draws, before LSFG adds more. Saves power in games that draw more than you need. Keep emulators at 60: lower makes them run in slow motion.</string>
+    <string name="param_game_limit_retroarch">RetroArch: first set Settings → Video → Synchronization → Vertical Sync Swap Interval to 1. On Auto, games would run at half speed.</string>
+    <string name="param_fps_limit">Total limit</string>
+    <string name="param_fps_limit_desc">The most frames per second on the screen, game and generated ones together. Your screen shows at most %1$d. Lower saves battery. A game that already runs at the limit gets no extra frames.</string>
+    <string name="fps_limit_none">No limit</string>
+    <string name="fps_limit_value">%d fps</string>
     <string name="param_multiplier">Frame multiplier</string>
     <string name="param_multiplier_desc">Number of frames produced per real frame. 2 = one interpolated frame between each pair. 3–4 recommended on mobile.</string>
     <string name="param_flow_scale">Flow scale</string>

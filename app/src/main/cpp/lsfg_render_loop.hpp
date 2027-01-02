@@ -72,12 +72,7 @@ struct RenderLoopConfig {
     float gpuUpscaleFactor;// 1.0 .. 2.0
     float gpuSharpness;    // 0.0 .. 1.0
     float gpuStrength;     // 0.0 .. 1.0
-    // Pacing tunables (0/negative values fall back to defaults inside the loop).
-    int targetFpsCap;      // 0 = unlimited
-    float emaAlpha;        // 0.05 .. 0.5 (default 0.125)
-    float outlierRatio;    // 2.0 .. 8.0 (default 4.0)
-    float vsyncSlackMs;    // 1.0 .. 5.0 (default 2.0)
-    int queueDepth;        // 2 .. 6 (default 4)
+    int targetFpsCap;      // most frames per second on the screen, 0 = no limit
 };
 
 // Initialise render loop: create Vulkan session, allocate ping-pong inputs +
@@ -148,15 +143,6 @@ void setAntiArtifacts(bool enabled);
 // the double-post → SurfaceFlinger-stall pattern that shows as periodic
 // stutter. Passing 0 falls back to raw sleep_until.
 void setVsyncPeriodNs(int64_t periodNs);
-
-// Hot-apply pacing tunables without tearing down the render loop. `targetFpsCap`
-// of 0 (or negative) disables the cap; the other parameters fall back to their
-// defaults when outside a sane range. Safe to call from any thread.
-void setPacingParams(int targetFpsCap,
-                     float emaAlpha,
-                     float outlierRatio,
-                     float vsyncSlackMs,
-                     int queueDepth);
 
 // Enable/disable the Shizuku timing side channel. When enabled, the pacing
 // loop may prefer the externally reported frame time over the raw capture

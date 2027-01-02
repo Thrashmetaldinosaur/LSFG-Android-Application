@@ -110,7 +110,9 @@ class FrameGraphView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        canvas.drawRoundRect(0f, 0f, w, h, dp(6f), dp(6f), bgPaint)
+        // Only the corner away from the screen's edges is round.
+        val r = dp(6f)
+        canvas.drawRoundRect(-r, -r, w, h, r, r, bgPaint)
 
         val padL = dp(28f)
         val padR = dp(6f)

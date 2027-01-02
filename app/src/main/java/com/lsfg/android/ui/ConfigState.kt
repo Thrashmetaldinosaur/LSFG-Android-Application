@@ -9,9 +9,6 @@ import com.lsfg.android.prefs.GpuPostProcessingStage
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
-import com.lsfg.android.prefs.PacingDefaults
-import com.lsfg.android.prefs.PacingPreset
-import com.lsfg.android.prefs.VsyncRefreshOverride
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -29,7 +26,7 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         lsfgEnabled = true,
         multiplier = 2,
         autoMultiplier = true,
-        limitGameTo60 = false,
+        gameFpsLimit = 0,
         flowScale = 1.0f,
         performanceMode = true,
         hdrMode = false,
@@ -62,14 +59,7 @@ private val shared: MutableStateFlow<LsfgConfig> = MutableStateFlow(
         gpuUpscaleFactor = 1.0f,
         gpuSharpness = 0.5f,
         gpuStrength = 0.5f,
-        pacingPreset = PacingPreset.BALANCED,
-        vsyncAlignmentEnabled = PacingDefaults.VSYNC_ALIGNMENT,
-        vsyncRefreshOverride = VsyncRefreshOverride.AUTO,
-        targetFpsCap = PacingDefaults.TARGET_FPS_CAP,
-        emaAlpha = PacingDefaults.EMA_ALPHA,
-        outlierRatio = PacingDefaults.OUTLIER_RATIO,
-        vsyncSlackMs = PacingDefaults.VSYNC_SLACK_MS,
-        queueDepth = PacingDefaults.QUEUE_DEPTH,
+        targetFpsCap = 0,
         autoEnabledApps = emptySet(),
         trustedOverlay = false,
     )

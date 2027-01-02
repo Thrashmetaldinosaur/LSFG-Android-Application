@@ -23,6 +23,7 @@
 #include <android/native_window.h>
 #include <android/hardware_buffer.h>
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <atomic>
@@ -294,13 +295,8 @@ struct State {
     // its refresh rate (OverlayManager.requestedRefreshRateHz).
     std::atomic<int64_t> vsyncPeriodNs{0};
 
-    // User-tunable pacing parameters. Read on every pacing iteration so changes
-    // via setPacingParams() take effect without a context re-init.
-    std::atomic<int> targetFpsCapHz{0};      // 0 = unlimited
-    std::atomic<int64_t> emaAlphaMicro{125000};  // α * 1e6, default 0.125
-    std::atomic<int64_t> outlierRatioMicro{4000000}; // ratio * 1e6, default 4.0
-    std::atomic<int64_t> vsyncSlackNs{2'000'000};    // default 2 ms
-    std::atomic<int> queueDepth{4};
+    // Most frames per second on the screen, 0 = no limit.
+    std::atomic<int> targetFpsCapHz{0};
 
     // Preferred way to the screen, see direct_presenter.hpp. Needs g.mu.
     DirectPresenter direct{};
@@ -342,30 +338,6 @@ ShizukuTimingSample loadShizukuTimingSample() {
         .frameTimeNs = g.shizukuFrameTimeNs.load(std::memory_order_relaxed),
         .pacingJitterNs = g.shizukuPacingJitterNs.load(std::memory_order_relaxed),
     };
-}
-
-// Apply pacing tunables to `g` with sane clamps. Zero/negative values for
-// non-cap fields fall back to defaults so partial updates from JNI can't
-// accidentally disable the pacer.
-void applyPacingParamsImpl(int targetFpsCap, float emaAlpha, float outlierRatio,
-                           float vsyncSlackMs, int queueDepth) {
-    if (targetFpsCap < 0) targetFpsCap = 0;
-    if (targetFpsCap > 0 && targetFpsCap < 15) targetFpsCap = 15;
-    if (targetFpsCap > 240) targetFpsCap = 240;
-    g.targetFpsCapHz.store(targetFpsCap, std::memory_order_relaxed);
-
-    if (emaAlpha < 0.05f || emaAlpha > 0.5f || !std::isfinite(emaAlpha)) emaAlpha = 0.125f;
-    g.emaAlphaMicro.store(static_cast<int64_t>(emaAlpha * 1'000'000.0), std::memory_order_relaxed);
-
-    if (outlierRatio < 2.0f || outlierRatio > 8.0f || !std::isfinite(outlierRatio)) outlierRatio = 4.0f;
-    g.outlierRatioMicro.store(static_cast<int64_t>(outlierRatio * 1'000'000.0), std::memory_order_relaxed);
-
-    if (vsyncSlackMs < 1.0f || vsyncSlackMs > 5.0f || !std::isfinite(vsyncSlackMs)) vsyncSlackMs = 2.0f;
-    g.vsyncSlackNs.store(static_cast<int64_t>(vsyncSlackMs * 1'000'000.0), std::memory_order_relaxed);
-
-    if (queueDepth < 2) queueDepth = 2;
-    if (queueDepth > 6) queueDepth = 6;
-    g.queueDepth.store(queueDepth, std::memory_order_relaxed);
 }
 
 float clamp01(float value) {
@@ -495,9 +467,7 @@ State::Clock::time_point sleepUntilVsyncAligned(
     const auto period = std::chrono::nanoseconds(periodNs);
     // Minimum separation from the last post: one full vsync minus a small
     // slack so we don't undershoot a boundary and still land in the same slot.
-    // User-tunable (1..5 ms); 2 ms default is below average kernel wake-up jitter.
-    const auto slack = std::chrono::nanoseconds(
-        g.vsyncSlackNs.load(std::memory_order_relaxed));
+    const auto slack = std::chrono::milliseconds(2);
     const auto minSeparatedSlot = period - slack;
     if (slotBudget < minSeparatedSlot) {
         std::this_thread::sleep_until(deadline);
@@ -801,7 +771,7 @@ void updateDirectTimings() {
         if (period <= 0) return;
         if (g.lastShownNs > 0) {
             ++g.shownFrames;
-            if (t.shownNs - g.lastShownNs > period * 3 / 2) ++g.shownHoles;
+            if (t.shownNs - g.lastShownNs > g.scheduler.longestGap() + period / 2) ++g.shownHoles;
         }
         g.lastShownNs = t.shownNs;
         if (t.contentNs <= 0 || t.readyNs <= 0) return;
@@ -812,7 +782,9 @@ void updateDirectTimings() {
         const int64_t overdue = t.readyNs - t.latchNs;
         if (overdue > 200'000 && t.shownNs - t.latchNs < period * 7 / 4) takesUnfinished = true;
         const int64_t graceNs = takesUnfinished ? std::min<int64_t>(4'000'000, period / 2) : -1'000'000;
-        const int64_t spare = graceNs - overdue;
+        // It must also have been handed over by then. Without generated frames the GPU work
+        // is so short that this is what makes a frame late.
+        const int64_t spare = std::min(graceNs - overdue, t.latchNs - t.submitNs - 1'000'000);
         g.scheduler.onEarliest(t.contentNs, t.shownNs - (spare > 0 ? spare / period * period : 0));
     });
 }
@@ -1540,7 +1512,7 @@ bool initFramegen(const char *cacheDir) {
 void changeMultiplier(int total) {
     const auto started = State::Clock::now();
     try {
-        g.framegen->prepare(total - 1);
+        if (total > 1) g.framegen->prepare(total - 1);
         g.multiplier = total - 1;
         LOGW("framegen ready for %dx in %.1f ms", total, elapsedMs(started));
     } catch (const std::exception &e) {
@@ -1969,6 +1941,13 @@ void workerThread() {
     constexpr uint32_t kProfileWindow = 60;
     AutoMultiplier autoMultiplier{};
     CaptureRate captureRate{};
+    // Framegen did not see the frame before this one: what it generates is no use yet.
+    bool missedByFramegen = false;
+    // A real frame left out because of the limit. It must still be shown if the game then
+    // stands still: it may be the last letter of a text.
+    int heldSlot = -1;
+    State::Clock::time_point heldUntil{};
+    const int chosenMultiplier = g.multiplier + 1;
 
     // Clear the overlay to fully transparent before the capture loop starts.
     // The overlay ANativeWindow retains the last posted buffer across sessions,
@@ -2000,6 +1979,18 @@ void workerThread() {
     while (true) {
         State::PendingFrame pendingFrame{};
         int skippedCaptures = 0;
+        if (heldSlot >= 0) {
+            std::unique_lock<std::mutex> lock(g.mu);
+            const bool more = g.pendingCv.wait_until(lock, heldUntil,
+                []{ return g.stopRequested || !g.pending.empty(); });
+            lock.unlock();
+            const int slot = std::exchange(heldSlot, -1);
+            if (!more) {
+                g.presentAtNs = g.scheduler.afterLast();
+                g.presentContentNs = 0;
+                blitOutputToWindow(g.inSlot[slot]);
+            }
+        }
         {
             std::unique_lock<std::mutex> lock(g.mu);
             g.pendingCv.wait(lock, []{ return g.stopRequested || !g.pending.empty(); });
@@ -2153,9 +2144,15 @@ void workerThread() {
             // Framegen reads the same image on another device next.
             g.vk.fn.vkQueueWaitIdle(g.vk.computeQueue);
         }
+        const int capHz = g.targetFpsCapHz.load(std::memory_order_relaxed);
+        g.scheduler.setLimit(capHz);
+        // A game that reaches the limit by itself needs no generated frames.
+        const bool generating = runFramegen && g.multiplier > 0;
+        if (generating && std::exchange(missedByFramegen, false)) suppressGeneratedFrames = true;
+        if (!generating) missedByFramegen = true;
         if (runFramegen) {
             try {
-                if (g.framegen->present(g.multiplier)) g.scheduler.onSetup();
+                if (generating && g.framegen->present(g.multiplier)) g.scheduler.onSetup();
             } catch (const std::exception &e) {
                 const char *what = e.what() != nullptr ? e.what() : "(null)";
                 LOGE("presentContext threw: %s", what);
@@ -2185,8 +2182,8 @@ void workerThread() {
             //
             // The direct presenter needs no wait: its copies run on framegen's queue,
             // behind this work. Then we wait after handing them over.
-            g.directFromFramegen = directWanted() && directFollowsFramegen();
-            if (!g.directFromFramegen) waitForFramegen();
+            g.directFromFramegen = generating && directWanted() && directFollowsFramegen();
+            if (generating && !g.directFromFramegen) waitForFramegen();
             const std::span<AhbImage> outputs(g.outputs.data(), static_cast<size_t>(g.multiplier));
             // PROFILE: cross-device sync complete; outputs ready to read.
             auto tWaitIdleDone = State::Clock::now();
@@ -2271,9 +2268,8 @@ void workerThread() {
                     // 500 ms on a 16 ms stream would poison the next dozen
                     // frames. Persistent outliers (≥3 in a row) mean the
                     // source regime has actually changed, so we reset and
-                    // re-converge on the new rate. User-tunable (2.0..8.0).
-                    const double kOutlier = static_cast<double>(
-                        g.outlierRatioMicro.load(std::memory_order_relaxed)) / 1'000'000.0;
+                    // re-converge on the new rate.
+                    constexpr double kOutlier = 4.0;
                     const bool outlier = rawNs > kOutlier * emaNs ||
                                          rawNs * kOutlier < emaNs;
                     if (outlier) {
@@ -2283,10 +2279,9 @@ void workerThread() {
                             consecutiveOutliers = 0;
                         }
                     } else {
-                        // TCP-RTT-style EMA. α=1/8 (default) reacts in ~8 frames
-                        // and smooths ordinary jitter; user-tunable 0.05..0.5.
-                        const double alpha = static_cast<double>(
-                            g.emaAlphaMicro.load(std::memory_order_relaxed)) / 1'000'000.0;
+                        // TCP-RTT-style EMA. α=1/8 reacts in ~8 frames
+                        // and smooths ordinary jitter.
+                        constexpr double alpha = 0.125;
                         emaNs = alpha * rawNs + (1.0 - alpha) * emaNs;
                         consecutiveOutliers = 0;
                     }
@@ -2302,7 +2297,6 @@ void workerThread() {
                 // User-set output FPS cap. The cap applies to the *total* output
                 // stream, and each capture produces (multiplier+1) frames, so
                 // the floor on captureInterval is (multiplier+1) * 1e9 / cap.
-                const int capHz = g.targetFpsCapHz.load(std::memory_order_relaxed);
                 if (capHz > 0) {
                     const int framesPerPair = g.multiplier + 1;
                     const double capFloorNs =
@@ -2341,6 +2335,7 @@ void workerThread() {
                     (g.vk.hasDisplayTiming && g.swap.swapchain != VK_NULL_HANDLE)) &&
                 g.vsyncPeriodNs.load(std::memory_order_relaxed) > 0 &&
                 pendingFrame.captureTimestampNs > 0;
+            size_t leftOut = 0;  // generated, but another frame had that refresh
             if (timed && !firstAfterIdle && smoothIntervalNs > 0.0) {
                 const int generated =
                     suppressGeneratedFrames ? 0 : static_cast<int>(outputs.size());
@@ -2351,7 +2346,16 @@ void workerThread() {
                 for (int i = 0; i <= generated; ++i) {
                     // No plan yet: as soon as possible, until the first timings are in.
                     const int64_t t = at.empty() ? 0 : at[static_cast<size_t>(i)];
-                    if (!at.empty() && t == 0) continue;
+                    if (!at.empty() && t == 0) {
+                        if (i < generated) {
+                            ++leftOut;
+                        } else {
+                            heldSlot = newSlot;
+                            heldUntil = State::Clock::now() +
+                                std::chrono::nanoseconds(g.scheduler.longestGap());
+                        }
+                        continue;
+                    }
                     // Two at once would share a refresh, and only the second be seen.
                     if (at.empty() && directActive() && i < generated) continue;
                     g.presentAtNs = t;
@@ -2439,10 +2443,10 @@ void workerThread() {
             }
 
             if (!suppressGeneratedFrames) {
-                g.generatedFrames.fetch_add(outputs.size(), std::memory_order_relaxed);
+                g.generatedFrames.fetch_add(outputs.size() - leftOut, std::memory_order_relaxed);
             }
             // keep our slot indexing in sync with framegen's frameIdx
-            g.presentsDone++;
+            if (generating) g.presentsDone++;
 
             // PROFILE: accumulate this frame's segments and emit a summary
             // every kProfileWindow frames. Numbers reported are AVERAGES over
@@ -2458,15 +2462,16 @@ void workerThread() {
             prof.totalNs    += std::chrono::duration_cast<ns>(tFrameEnd - frameWorkStartedAt).count();
             prof.samples++;
             const int64_t typicalNs = captureRate.typicalNs(g.scheduler.period());
-            if (g.autoMultiplier && timed && typicalNs > 0 && !suppressGeneratedFrames) {
+            if ((g.autoMultiplier || capHz > 0) && timed && typicalNs > 0 && !suppressGeneratedFrames) {
                 const int64_t framegenNs =
                     std::chrono::duration_cast<ns>(tWaitIdleDone - tPresentDone).count();
                 const int64_t otherNs =
                     std::chrono::duration_cast<ns>(tPresentDone - frameWorkStartedAt).count();
                 const int want = autoMultiplier.update(
                     typicalNs,
-                    g.scheduler.period(), g.multiplier + 1, otherNs, framegenNs,
-                    blitWorkNsThisFrame);
+                    g.scheduler.step(), g.multiplier + 1, otherNs, framegenNs,
+                    blitWorkNsThisFrame, capHz > 0 ? 1 : 2,
+                    g.autoMultiplier ? AutoMultiplier::kMax : chosenMultiplier);
                 if (want != g.multiplier + 1) {
                     LOGW("automatic multiplier: %dx -> %dx (a new frame every %.1f ms)",
                          g.multiplier + 1, want, typicalNs / 1e6);
@@ -2591,14 +2596,9 @@ int initRenderLoop(const char *cacheDir, const RenderLoopConfig &cfg) {
     // src/context.cpp:101). Larger user value = finer flow grid = better quality.
     const float userFlow = (cfg.flowScale >= 0.25f && cfg.flowScale <= 1.0f) ? cfg.flowScale : 1.0f;
     g.flowScale = 1.0f / userFlow;
-    applyPacingParamsImpl(cfg.targetFpsCap, cfg.emaAlpha, cfg.outlierRatio,
-                          cfg.vsyncSlackMs, cfg.queueDepth);
-    LOGI("Pacing: cap=%dHz alpha=%.3f outlier=%.2f slack=%.1fms queue=%d",
-         g.targetFpsCapHz.load(std::memory_order_relaxed),
-         static_cast<double>(g.emaAlphaMicro.load(std::memory_order_relaxed)) / 1'000'000.0,
-         static_cast<double>(g.outlierRatioMicro.load(std::memory_order_relaxed)) / 1'000'000.0,
-         static_cast<double>(g.vsyncSlackNs.load(std::memory_order_relaxed)) / 1'000'000.0,
-         g.queueDepth.load(std::memory_order_relaxed));
+    g.targetFpsCapHz.store(cfg.targetFpsCap > 0 ? std::clamp(cfg.targetFpsCap, 15, 240) : 0,
+                           std::memory_order_relaxed);
+    LOGI("Frame limit: %d Hz", g.targetFpsCapHz.load(std::memory_order_relaxed));
     g.generatedFrames.store(0, std::memory_order_relaxed);
     g.postedFrames.store(0, std::memory_order_relaxed);
     g.uniqueCaptures.store(0, std::memory_order_relaxed);
@@ -2810,8 +2810,7 @@ bool pushFrame(AHardwareBuffer *ahb, int64_t timestampNs) {
         // pins the user on stale content (hundreds of ms old) and the overlay
         // feels stutter-y. Drop the OLDEST instead to prioritise freshness;
         // the continuity we lose is between two already-doomed frames.
-        const size_t maxPending = static_cast<size_t>(
-            g.queueDepth.load(std::memory_order_relaxed));
+        constexpr size_t maxPending = 4;
         if (g.pending.size() >= maxPending) {
             AHardwareBuffer_release(g.pending.front().ahb);
             g.pending.pop_front();
@@ -2972,12 +2971,6 @@ void setAntiArtifacts(bool enabled) {
 void setVsyncPeriodNs(int64_t periodNs) {
     if (periodNs < 0) periodNs = 0;
     g.vsyncPeriodNs.store(periodNs, std::memory_order_relaxed);
-}
-
-void setPacingParams(int targetFpsCap, float emaAlpha, float outlierRatio,
-                     float vsyncSlackMs, int queueDepth) {
-    applyPacingParamsImpl(targetFpsCap, emaAlpha, outlierRatio,
-                          vsyncSlackMs, queueDepth);
 }
 
 void setShizukuTimingEnabled(bool enabled) {

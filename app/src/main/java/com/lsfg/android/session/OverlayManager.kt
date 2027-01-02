@@ -22,7 +22,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.lsfg.android.prefs.LsfgPreferences
-import com.lsfg.android.prefs.VsyncRefreshOverride
 
 /**
  * Full-screen overlay for the mirrored / LSFG-processed frames. It hosts a
@@ -138,21 +137,13 @@ class OverlayManager(
         // Let the native pacer align its sleeps to this display's vsync.
         // Without it two consecutive unlockAndPost calls (gen + real, or two
         // generated) can land in the same SurfaceFlinger slot and one gets
-        // held an extra vsync — visible as periodic stutter. The user can
-        // disable this or force a specific refresh rate via settings.
-        val effectiveHz = if (!prefs.vsyncAlignmentEnabled) {
-            0f
-        } else if (prefs.vsyncRefreshOverride != VsyncRefreshOverride.AUTO) {
-            prefs.vsyncRefreshOverride.hz.toFloat()
+        // held an extra vsync — visible as periodic stutter.
+        val periodNs = if (requestedRefreshRateHz > 0f) {
+            (1_000_000_000.0 / requestedRefreshRateHz).toLong()
         } else {
-            requestedRefreshRateHz
+            0L
         }
-        if (effectiveHz > 0f) {
-            val periodNs = (1_000_000_000.0 / effectiveHz).toLong()
-            runCatching { NativeBridge.setVsyncPeriodNs(periodNs) }
-        } else {
-            runCatching { NativeBridge.setVsyncPeriodNs(0L) }
-        }
+        runCatching { NativeBridge.setVsyncPeriodNs(periodNs) }
         val screenW = metrics.widthPixels
         val screenH = metrics.heightPixels
         overlayWidth = screenW
@@ -239,34 +230,30 @@ class OverlayManager(
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
-        layout.addView(
-            fps,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START,
-            ).apply {
-                topMargin = 24
-                leftMargin = 24
-            },
-        )
-
         val graph = FrameGraphView(ctx).apply {
             visibility = View.GONE
         }
         val graphWidthPx = (metrics.density * 220f).toInt()
         val graphHeightPx = (metrics.density * 80f).toInt()
+        // In the very corner of the screen; the graph moves below the counter while both are on.
+        val readouts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+                fps,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            addView(graph, LinearLayout.LayoutParams(graphWidthPx, graphHeightPx))
+        }
         layout.addView(
-            graph,
+            readouts,
             FrameLayout.LayoutParams(
-                graphWidthPx,
-                graphHeightPx,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.START,
-            ).apply {
-                // Position just below the FPS text so both stay in the top-left cluster.
-                topMargin = 112
-                leftMargin = 24
-            },
+            ),
         )
 
         // Benchmark progress panel — pinned to the top-center of the overlay,

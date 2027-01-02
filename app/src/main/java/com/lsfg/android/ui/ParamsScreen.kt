@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,7 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
 import com.lsfg.android.session.AutoOverlayController
+import com.lsfg.android.session.FpsLimit
 import com.lsfg.android.session.NativeBridge
 import com.lsfg.android.ui.components.IconBadge
 import com.lsfg.android.ui.components.LsfgCard
@@ -148,17 +150,29 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
             }
 
             if (state.captureSource == CaptureSource.ROOT) {
-                ToggleRow(
-                    icon = Icons.Filled.Timeline,
-                    title = stringResource(R.string.param_limit_game_60),
-                    description = stringResource(R.string.param_limit_game_60_desc),
-                    checked = state.limitGameTo60,
-                    onCheckedChange = {
-                        prefs.setLimitGameTo60(it)
+                FpsLimitSelector(
+                    title = stringResource(R.string.param_game_limit),
+                    description = stringResource(R.string.param_game_limit_desc) + "\n\n" +
+                        stringResource(R.string.param_game_limit_retroarch),
+                    options = remember { FpsLimit.game(ctx) },
+                    selected = state.gameFpsLimit,
+                    onSelected = {
+                        prefs.setGameFpsLimit(it)
                         refreshConfigState(prefs)
                     },
                 )
             }
+            val full = remember { FpsLimit.full(ctx) }
+            FpsLimitSelector(
+                title = stringResource(R.string.param_fps_limit),
+                description = stringResource(R.string.param_fps_limit_desc, full),
+                options = remember { FpsLimit.total(ctx) },
+                selected = state.targetFpsCap.takeIf { it > 0 } ?: full,
+                onSelected = {
+                    prefs.setTargetFpsCap(it)
+                    refreshConfigState(prefs)
+                },
+            )
 
             ValueSlider(
                 title = stringResource(R.string.param_flow_scale),
@@ -232,26 +246,6 @@ fun ParamsFrameGenPacingScreen(nav: NavHostController) {
                     },
                 )
             }
-        }
-
-        // ---- Pacing -----------------------------------------------------------------
-        LsfgCard {
-            SectionHeader(eyebrow = stringResource(R.string.section_pacing), title = null)
-            Spacer(Modifier.height(4.dp))
-
-            Text(
-                text = "Pacing controls timing of generated frames — preset, VSYNC alignment and FPS cap. Full pacing tuning is only available in the in-game overlay (advanced EMA/slack/queue sliders).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Current preset: ${state.pacingPreset.name.lowercase().replaceFirstChar { it.uppercase() }}" +
-                    " · VSYNC-aligned: ${if (state.vsyncAlignmentEnabled) "on" else "off"}" +
-                    " · FPS cap: ${if (state.targetFpsCap > 0) "${state.targetFpsCap}" else "none"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = LsfgPrimary,
-            )
         }
 
         TailNote()
@@ -784,6 +778,50 @@ private fun SubSectionHeader(text: String) {
 // ----------------------------------------------------------------------------------------
 // Selectors shared across screens
 // ----------------------------------------------------------------------------------------
+
+@Composable
+private fun FpsLimitSelector(
+    title: String,
+    description: String,
+    options: List<Int>,
+    selected: Int,
+    onSelected: (Int) -> Unit,
+) {
+    if (options.isEmpty()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        ) {
+            options.forEach { fps ->
+                FilterChip(
+                    selected = selected == fps,
+                    onClick = { onSelected(fps) },
+                    label = {
+                        Text(
+                            if (fps == 0) stringResource(R.string.fps_limit_none)
+                            else stringResource(R.string.fps_limit_value, fps),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun GpuStageSelector(

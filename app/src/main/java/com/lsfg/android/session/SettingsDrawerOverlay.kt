@@ -30,6 +30,8 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import com.lsfg.android.SHOW_IMAGE_QUALITY
+import com.lsfg.android.R
+import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.DrawerEdge
 import com.lsfg.android.prefs.GpuPostProcessingMethod
 import com.lsfg.android.prefs.GpuPostProcessingStage
@@ -37,9 +39,6 @@ import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.CpuPostProcessingPreset
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.OverlayMode
-import com.lsfg.android.prefs.PacingDefaults
-import com.lsfg.android.prefs.PacingPreset
-import com.lsfg.android.prefs.VsyncRefreshOverride
 import java.io.File
 
 /**
@@ -420,6 +419,8 @@ class SettingsDrawerOverlay(
             manualMultiplier.visibility = if (it) View.GONE else View.VISIBLE
             liveParamsListener?.onParamsChanged()
         })
+        frameGenSection.addView(note(ctx.getString(R.string.param_auto_multiplier_desc)))
+        frameGenSection.addView(sectionSpacer(6))
 
         val multiplierValue = TextView(ctx).apply {
             setTextColor(COLOR_PRIMARY)
@@ -472,6 +473,27 @@ class SettingsDrawerOverlay(
 
         frameGenSection.addView(sectionSpacer(10))
 
+        if (initial.captureSource == CaptureSource.ROOT) {
+            buildFpsLimitControl(
+                frameGenSection,
+                title = ctx.getString(R.string.param_game_limit),
+                description = ctx.getString(R.string.param_game_limit_desc),
+                options = FpsLimit.game(ctx),
+                initial = initial.gameFpsLimit,
+                save = prefs::setGameFpsLimit,
+            )
+            frameGenSection.addView(sectionSpacer(10))
+        }
+        buildFpsLimitControl(
+            frameGenSection,
+            title = ctx.getString(R.string.param_fps_limit),
+            description = ctx.getString(R.string.param_fps_limit_desc, FpsLimit.full(ctx)),
+            options = FpsLimit.total(ctx),
+            initial = initial.targetFpsCap.takeIf { it > 0 } ?: FpsLimit.full(ctx),
+            save = prefs::setTargetFpsCap,
+        )
+        frameGenSection.addView(sectionSpacer(10))
+
         val flowValue = TextView(ctx).apply {
             setTextColor(COLOR_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
@@ -514,12 +536,6 @@ class SettingsDrawerOverlay(
                 }
             })
         })
-
-        panel.addView(divider())
-
-        // ---- Pacing (separate section — was previously nested inside frame gen) ---------
-        val pacingSection = collapsibleSection(panel, "PACING")
-        buildPacingControls(pacingSection, prefs, initial)
 
         panel.addView(divider())
 
@@ -936,373 +952,75 @@ class SettingsDrawerOverlay(
         return thumb
     }
 
-    /**
-     * Builds a collapsible section with a tappable header (brand-primary eyebrow label + chevron)
-     * and a body [LinearLayout] that callers populate. Returns the body so the rest of the panel
-     * construction can `body.addView(...)` the section's children.
-     *
-     * The whole wrapper (header + body) is the view that gets added to the scrolling panel, so the
-     * section dividers/spacers between sections remain the caller's responsibility — same visual
-     * language as before, just with toggle affordances.
-     */
-    private fun buildPacingControls(
+    /** One button per frame limit that suits this screen. Nothing where there is no choice. */
+    private fun buildFpsLimitControl(
         parent: LinearLayout,
-        prefs: LsfgPreferences,
-        initial: com.lsfg.android.prefs.LsfgConfig,
+        title: String,
+        description: String,
+        options: List<Int>,
+        initial: Int,
+        save: (Int) -> Unit,
     ) {
-        // Section title is provided by the parent collapsibleSection — don't emit one here.
+        if (options.isEmpty()) return
 
-        // Forward-declare widgets so the preset chip row can mutate them.
-        val emaValue = TextView(ctx).apply {
-            setTextColor(COLOR_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
-        }
-        val outlierValue = TextView(ctx).apply {
-            setTextColor(COLOR_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
-        }
-        val slackValue = TextView(ctx).apply {
-            setTextColor(COLOR_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
-        }
-        val queueValue = TextView(ctx).apply {
-            setTextColor(COLOR_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
-        }
-
-        val emaBar = SeekBar(ctx)
-        val outlierBar = SeekBar(ctx)
-        val slackBar = SeekBar(ctx)
-        val queueBar = SeekBar(ctx)
-
-        // Guard flag: true while we programmatically update sliders via preset so
-        // their onProgressChanged doesn't flip the preset back to CUSTOM.
-        var applyingPreset = false
-
-        var currentPreset = initial.pacingPreset
-
-        // Pushes the current tunables + target fps cap + queue depth down to
-        // the native render loop without re-creating the context.
-        fun pushPacing() {
-            val cfg = prefs.load()
-            val p = PacingDefaults.forPreset(
-                cfg.pacingPreset,
-                PacingDefaults.Params(cfg.emaAlpha, cfg.outlierRatio, cfg.vsyncSlackMs, cfg.queueDepth),
-            )
-            runCatching {
-                NativeBridge.setPacingParams(
-                    cfg.targetFpsCap,
-                    p.emaAlpha,
-                    p.outlierRatio,
-                    p.vsyncSlackMs,
-                    p.queueDepth,
-                )
-            }
-        }
-
-        // Preset chip row with in-place visual updates (chips keep their views
-        // and only toggle colors, so the click never fights a view re-parent).
-        val presetItems = listOf(
-            PacingPreset.SMOOTH to "Smooth",
-            PacingPreset.BALANCED to "Balanced",
-            PacingPreset.LOW_LATENCY to "Low-latency",
-            PacingPreset.CUSTOM to "Custom",
-        )
-        val presetBtns = mutableListOf<Button>()
-        fun paintPresetChips(selected: PacingPreset) {
-            presetBtns.forEachIndexed { i, btn ->
-                val isSel = presetItems[i].first == selected
-                btn.setTextColor(if (isSel) COLOR_PANEL_BG else COLOR_ON_SURFACE)
-                (btn.background as? GradientDrawable)?.setColor(
-                    if (isSel) COLOR_PRIMARY else COLOR_CHIP_BG,
-                )
-            }
-        }
-        val presetRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        presetItems.forEach { (preset, label) ->
-            val btn = Button(ctx).apply {
-                text = label
-                isAllCaps = false
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(10).toFloat()
-                }
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-            }
-            presetBtns.add(btn)
-            presetRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    leftMargin = dp(2)
-                    rightMargin = dp(2)
-                },
-            )
-        }
-        parent.addView(presetRow)
-
-        fun applyPreset(preset: PacingPreset) {
-            currentPreset = preset
-            prefs.setPacingPreset(preset)
-            paintPresetChips(preset)
-            if (preset != PacingPreset.CUSTOM) {
-                applyingPreset = true
-                val p = PacingDefaults.forPreset(preset, PacingDefaults.Params(0f, 0f, 0f, 0))
-                prefs.setEmaAlpha(p.emaAlpha)
-                prefs.setOutlierRatio(p.outlierRatio)
-                prefs.setVsyncSlackMs(p.vsyncSlackMs)
-                prefs.setQueueDepth(p.queueDepth)
-                emaBar.progress = (((p.emaAlpha - 0.05f) / 0.01f).toInt()).coerceIn(0, 45)
-                outlierBar.progress = (((p.outlierRatio - 2.0f) / 0.5f).toInt()).coerceIn(0, 12)
-                slackBar.progress = (((p.vsyncSlackMs - 1.0f) / 0.5f).toInt()).coerceIn(0, 8)
-                queueBar.progress = (p.queueDepth - 2).coerceIn(0, 4)
-                emaValue.text = "%.2f".format(p.emaAlpha)
-                outlierValue.text = "%.1f×".format(p.outlierRatio)
-                slackValue.text = "%.1f ms".format(p.vsyncSlackMs)
-                queueValue.text = "${p.queueDepth}"
-                applyingPreset = false
-            }
-            pushPacing()
-        }
-        presetBtns.forEachIndexed { i, btn ->
-            btn.setOnClickListener { applyPreset(presetItems[i].first) }
-        }
-        paintPresetChips(currentPreset)
-
-        // VSYNC alignment switch + refresh override chip row.
-        parent.addView(switchRow(
-            label = "VSYNC-aligned pacing",
-            initial = initial.vsyncAlignmentEnabled,
-        ) { on ->
-            prefs.setVsyncAlignmentEnabled(on)
-            // Hot-apply: 0 period disables alignment in the native pacer.
-            if (!on) {
-                runCatching { NativeBridge.setVsyncPeriodNs(0L) }
-            } else {
-                val override = prefs.load().vsyncRefreshOverride
-                if (override != VsyncRefreshOverride.AUTO && override.hz > 0) {
-                    val periodNs = (1_000_000_000.0 / override.hz).toLong()
-                    runCatching { NativeBridge.setVsyncPeriodNs(periodNs) }
-                }
-                // For ON+AUTO we don't know the display rate from here; the next
-                // overlay re-show will re-read prefs and set the correct period.
-            }
-        })
-
-        val refreshItems = listOf(
-            VsyncRefreshOverride.AUTO to "Auto",
-            VsyncRefreshOverride.HZ_60 to "60",
-            VsyncRefreshOverride.HZ_90 to "90",
-            VsyncRefreshOverride.HZ_120 to "120",
-            VsyncRefreshOverride.HZ_144 to "144",
-        )
-        val refreshBtns = mutableListOf<Button>()
-        fun paintRefreshChips(selected: VsyncRefreshOverride) {
-            refreshBtns.forEachIndexed { i, btn ->
-                val isSel = refreshItems[i].first == selected
-                btn.setTextColor(if (isSel) COLOR_PANEL_BG else COLOR_ON_SURFACE)
-                (btn.background as? GradientDrawable)?.setColor(
-                    if (isSel) COLOR_PRIMARY else COLOR_CHIP_BG,
-                )
-            }
-        }
-        val refreshRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        refreshItems.forEach { (option, label) ->
-            val btn = Button(ctx).apply {
-                text = label
-                isAllCaps = false
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(10).toFloat()
-                }
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                setOnClickListener {
-                    prefs.setVsyncRefreshOverride(option)
-                    paintRefreshChips(option)
-                    if (prefs.load().vsyncAlignmentEnabled && option.hz > 0) {
-                        val periodNs = (1_000_000_000.0 / option.hz).toLong()
-                        runCatching { NativeBridge.setVsyncPeriodNs(periodNs) }
-                    }
-                }
-            }
-            refreshBtns.add(btn)
-            refreshRow.addView(
-                btn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    leftMargin = dp(2)
-                    rightMargin = dp(2)
-                },
-            )
-        }
-        parent.addView(refreshRow)
-        paintRefreshChips(initial.vsyncRefreshOverride)
-
-        // Target FPS cap. Snap values: 0 = unlimited, then 30/45/60/90/120/144.
-        val fpsCapSteps = listOf(0, 30, 45, 60, 90, 120, 144)
-        val fpsCapValue = TextView(ctx).apply {
-            setTextColor(COLOR_PRIMARY)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = android.graphics.Typeface.create(typeface, android.graphics.Typeface.BOLD)
-            text = if (initial.targetFpsCap <= 0) "Unlimited" else "${initial.targetFpsCap} fps"
-        }
-        parent.addView(sliderRow("Target FPS cap", fpsCapValue))
-        parent.addView(SeekBar(ctx).apply {
-            max = fpsCapSteps.size - 1
-            progress = fpsCapSteps.indexOf(initial.targetFpsCap).coerceAtLeast(0)
-            progressDrawable = buildSeekTrack()
-            thumb = buildSeekThumb()
-            splitTrack = false
-            var dragging = false
-            var pendingFpsCap = initial.targetFpsCap
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = fpsCapSteps[p.coerceIn(0, fpsCapSteps.size - 1)]
-                    fpsCapValue.text = if (v <= 0) "Unlimited" else "${v} fps"
-                    if (fromUser) {
-                        pendingFpsCap = v
-                        // pushPacing() is in-process and cheap — keep it live so the
-                        // pacing loop reflects the slider during drag. Defer the
-                        // SharedPreferences write to onStopTrackingTouch.
-                        if (!dragging) {
-                            prefs.setTargetFpsCap(v)
-                        }
-                        pushPacing()
-                    }
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    dragging = false
-                    prefs.setTargetFpsCap(pendingFpsCap)
-                }
-            })
-        })
-
-        // ---- Advanced collapsible ----------------------------------------------------
-        val advanced = collapsibleSection(parent, "ADVANCED", initiallyExpanded = false)
-        advanced.addView(TextView(ctx).apply {
-            text = "Manual changes switch preset to Custom. Misconfiguring these may reduce smoothness."
+        parent.addView(TextView(ctx).apply {
+            text = title
             setTextColor(COLOR_ON_SURFACE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            alpha = 0.7f
-            setPadding(0, dp(4), 0, dp(8))
-        })
-
-        // Slider helper local to this builder so each slider can force preset→CUSTOM.
-        // onCommit writes a SharedPreferences entry; we coalesce it to the slider
-        // release event during drag (avoids ~60 prefs writes/sec). The live native
-        // push (pushPacing) stays per-tick — it is in-process and cheap.
-        fun attachAdvancedSlider(
-            bar: SeekBar,
-            valueView: TextView,
-            format: (Float) -> String,
-            min: Float,
-            step: Float,
-            steps: Int,
-            initialValue: Float,
-            onCommit: (Float) -> Unit,
-        ) {
-            bar.max = steps
-            bar.progress = (((initialValue - min) / step).toInt()).coerceIn(0, steps)
-            bar.progressDrawable = buildSeekTrack()
-            bar.thumb = buildSeekThumb()
-            bar.splitTrack = false
-            valueView.text = format(initialValue)
-            var dragging = false
-            var pendingValue = initialValue
-            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = min + p * step
-                    valueView.text = format(v)
-                    if (fromUser && !applyingPreset) {
-                        pendingValue = v
-                        if (!dragging) {
-                            // Tap (not drag) — commit prefs immediately.
-                            onCommit(v)
-                        }
-                        if (currentPreset != PacingPreset.CUSTOM) {
-                            currentPreset = PacingPreset.CUSTOM
-                            prefs.setPacingPreset(PacingPreset.CUSTOM)
-                            paintPresetChips(PacingPreset.CUSTOM)
-                        }
-                        pushPacing()
-                    }
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    dragging = false
-                    if (!applyingPreset) {
-                        onCommit(pendingValue)
-                    }
-                }
-            })
-        }
-
-        advanced.addView(sliderRow("EMA alpha", emaValue))
-        attachAdvancedSlider(
-            emaBar, emaValue, { "%.2f".format(it) },
-            min = 0.05f, step = 0.01f, steps = 45,
-            initialValue = initial.emaAlpha,
-        ) { prefs.setEmaAlpha(it) }
-        advanced.addView(emaBar)
-        advanced.addView(sectionSpacer(8))
-
-        advanced.addView(sliderRow("Outlier ratio", outlierValue))
-        attachAdvancedSlider(
-            outlierBar, outlierValue, { "%.1f×".format(it) },
-            min = 2.0f, step = 0.5f, steps = 12,
-            initialValue = initial.outlierRatio,
-        ) { prefs.setOutlierRatio(it) }
-        advanced.addView(outlierBar)
-        advanced.addView(sectionSpacer(8))
-
-        advanced.addView(sliderRow("VSYNC slack", slackValue))
-        attachAdvancedSlider(
-            slackBar, slackValue, { "%.1f ms".format(it) },
-            min = 1.0f, step = 0.5f, steps = 8,
-            initialValue = initial.vsyncSlackMs,
-        ) { prefs.setVsyncSlackMs(it) }
-        advanced.addView(slackBar)
-        advanced.addView(sectionSpacer(8))
-
-        advanced.addView(sliderRow("Queue depth", queueValue))
-        attachAdvancedSlider(
-            queueBar, queueValue, { "${it.toInt()}" },
-            min = 2.0f, step = 1.0f, steps = 4,
-            initialValue = initial.queueDepth.toFloat(),
-        ) { prefs.setQueueDepth(it.toInt()) }
-        advanced.addView(queueBar)
-        advanced.addView(sectionSpacer(12))
-
-        // Reset button.
-        advanced.addView(Button(ctx).apply {
-            text = "Reset to defaults"
-            isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(COLOR_PANEL_BG)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(COLOR_PRIMARY)
-                cornerRadius = dp(10).toFloat()
-            }
-            setOnClickListener {
-                prefs.setTargetFpsCap(PacingDefaults.TARGET_FPS_CAP)
-                // applyPreset handles prefs + slider refresh + paint + pushPacing.
-                applyPreset(PacingPreset.BALANCED)
-            }
         })
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val buttons = options.map { fps ->
+            Button(ctx).apply {
+                text = if (fps == 0) {
+                    ctx.getString(R.string.fps_limit_none)
+                } else {
+                    ctx.getString(R.string.fps_limit_value, fps)
+                }
+                isAllCaps = false
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+        }
+        var current = initial
+        fun paint() = buttons.forEachIndexed { i, button ->
+            val on = options[i] == current
+            button.setTextColor(if (on) COLOR_PANEL_BG else COLOR_ON_SURFACE)
+            (button.background as GradientDrawable).setColor(if (on) COLOR_PRIMARY else COLOR_CHIP_BG)
+        }
+        buttons.forEachIndexed { i, button ->
+            button.setOnClickListener {
+                if (options[i] == current) return@setOnClickListener
+                current = options[i]
+                paint()
+                save(current)
+                Log.i(TAG, "live: $title=$current")
+                liveParamsListener?.onParamsChanged()
+            }
+            row.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    leftMargin = dp(2)
+                    rightMargin = dp(2)
+                },
+            )
+        }
+        paint()
+        parent.addView(row)
+        parent.addView(note(description))
+    }
+
+    private fun note(words: String): TextView = TextView(ctx).apply {
+        text = words
+        setTextColor(COLOR_ON_SURFACE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        alpha = 0.7f
     }
 
     private fun buildGpuImageQualitySection(
@@ -1548,6 +1266,15 @@ class SettingsDrawerOverlay(
         })
     }
 
+    /**
+     * Builds a collapsible section with a tappable header (brand-primary eyebrow label + chevron)
+     * and a body [LinearLayout] that callers populate. Returns the body so the rest of the panel
+     * construction can `body.addView(...)` the section's children.
+     *
+     * The whole wrapper (header + body) is the view that gets added to the scrolling panel, so the
+     * section dividers/spacers between sections remain the caller's responsibility — same visual
+     * language as before, just with toggle affordances.
+     */
     private fun collapsibleSection(
         parent: LinearLayout,
         title: String,

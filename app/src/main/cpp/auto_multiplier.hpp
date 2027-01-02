@@ -115,22 +115,26 @@ private:
 // Picks the multiplier that fills every refresh of the display: on a 120 Hz screen
 // 2x for a 60 fps game, 3x for 40 to 50 and 4x for 30. It waits until the game's new
 // rate has settled, so that it does not go back and forth.
+//
+// With a limit on the frames per second, the "refreshes" are the ones that may get a
+// frame, and a game that already fills them gets no generated frames (1x).
 class AutoMultiplier {
 public:
     static constexpr int kMax = 5;
 
     // Called once per capture with the time between captures, the refresh period
-    // and the time spent on it. Returns the multiplier to use (2..kMax).
+    // and the time spent on it. Returns the multiplier to use (least..most).
     int update(int64_t intervalNs, int64_t periodNs, int current,
-               int64_t otherNs, int64_t framegenNs, int64_t blitNs) {
-        const int generated = current - 1;
+               int64_t otherNs, int64_t framegenNs, int64_t blitNs,
+               int least = 2, int most = kMax) {
         const auto follow = [](double &avg, double v) { avg += (v - avg) / (avg == 0 ? 1 : 16); };
         follow(otherNs_, static_cast<double>(otherNs));
         // Part of this does not grow with the multiplier, so this errs on the safe side.
-        follow(perGenerated_, static_cast<double>(framegenNs) / generated);
+        if (current > 1) follow(perGenerated_, static_cast<double>(framegenNs) / (current - 1));
         follow(perShown_, static_cast<double>(blitNs) / current);
 
-        const int want = pick(static_cast<double>(intervalNs), static_cast<double>(periodNs), current);
+        const int want = pick(static_cast<double>(intervalNs), static_cast<double>(periodNs), current,
+                              least, most);
         if (want == current) { same_ = 0; return current; }
         same_ = want == candidate_ ? same_ + 1 : 1;
         candidate_ = want;
@@ -156,10 +160,11 @@ private:
 
     double cost(int m) const { return otherNs_ + perGenerated_ * (m - 1) + perShown_ * m; }
 
-    int pick(double interval, double period, int current) const {
+    int pick(double interval, double period, int current, int least, int most) const {
         const double ratio = interval / period;
         // So slow that it is a menu or a loading screen.
         if (ratio > 8) return current;
+        if (least == 1 && ratio < (current == 1 ? 1.2 : 1.12)) return 1;
         // 50 fps on 120 Hz is 2.4 refreshes per frame: 3x has a frame for each
         // refresh, and the scheduler leaves out the ones that are too many.
         // A 60 fps game that repeats a picture now and then measures a little slower
@@ -167,7 +172,7 @@ private:
         constexpr double kTolerance = 0.3;
         const int refreshes = static_cast<int>(std::ceil(ratio - kTolerance));
         const bool even = std::abs(ratio - refreshes) <= kTolerance;
-        for (int m = std::min(refreshes, kMax); m > 2; --m) {
+        for (int m = std::min(refreshes, most); m > 2; --m) {
             if (even && refreshes % m != 0) continue;
             if (cost(m) < interval * (m > current ? 0.8 : 0.95)) return m;
         }

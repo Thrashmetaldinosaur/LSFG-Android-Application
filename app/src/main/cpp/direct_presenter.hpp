@@ -32,10 +32,11 @@ public:
         uint32_t nextSemaphore = 0;
     };
 
-    // When a frame with this content time (0: none was given) was ready, could have been taken for a
-    // refresh, and was on the screen.
+    // When a frame with this content time (0: none was given) was handed over, was ready,
+    // was taken for a refresh, and was on the screen.
     struct Timing {
         int64_t contentNs;
+        int64_t submitNs;
         int64_t readyNs;
         int64_t latchNs;
         int64_t shownNs;

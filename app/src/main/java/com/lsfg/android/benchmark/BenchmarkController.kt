@@ -7,7 +7,6 @@ import android.util.Log
 import com.lsfg.android.prefs.LsfgPreferences
 import com.lsfg.android.prefs.NpuPostProcessingPreset
 import com.lsfg.android.prefs.CpuPostProcessingPreset
-import com.lsfg.android.prefs.VsyncRefreshOverride
 import com.lsfg.android.session.NativeBridge
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
@@ -147,7 +146,7 @@ object BenchmarkController {
         val savedCpuEnabled = originalConfig.cpuPostProcessingEnabled
         val savedCpuPreset = originalConfig.cpuPostProcessingPreset
         val savedGpuEnabled = originalConfig.gpuPostProcessingEnabled
-        val savedVsyncOverride = originalConfig.vsyncRefreshOverride
+        val savedFpsLimit = originalConfig.targetFpsCap
 
         // Decide up-front which precision modes are exercisable on this device.
         // FP16 needs both shaderFloat16 on the GPU and a populated FP16 SPIR-V
@@ -173,12 +172,7 @@ object BenchmarkController {
             prefs.setCpuPostProcessingEnabled(false)
             prefs.setCpuPostProcessingPreset(CpuPostProcessingPreset.OFF)
             prefs.setGpuPostProcessingEnabled(false)
-            // AUTO honours the display's max refresh — refresh rate is selected
-            // at the system level (via the WindowManager.LayoutParams set by
-            // the launching Activity), so we don't change it from here. The
-            // MainActivity already requests a high refresh hint when the
-            // benchmark route is on screen (see BenchmarkScreen).
-            prefs.setVsyncRefreshOverride(VsyncRefreshOverride.AUTO)
+            prefs.setTargetFpsCap(0)
 
             val totalRuns = precisionModes.size * BenchmarkConfig.MULTIPLIERS.size
             val results = ArrayList<BenchmarkRunResult>(totalRuns)
@@ -283,7 +277,7 @@ object BenchmarkController {
                 prefs.setCpuPostProcessingEnabled(savedCpuEnabled)
                 prefs.setCpuPostProcessingPreset(savedCpuPreset)
                 prefs.setGpuPostProcessingEnabled(savedGpuEnabled)
-                prefs.setVsyncRefreshOverride(savedVsyncOverride)
+                prefs.setTargetFpsCap(savedFpsLimit)
             }.onFailure { Log.w(TAG, "restoring user prefs failed", it) }
         }
     }

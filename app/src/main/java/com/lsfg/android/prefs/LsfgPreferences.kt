@@ -12,7 +12,8 @@ data class LsfgConfig(
     /** Choose the multiplier from the game's frame rate; [multiplier] is then unused. */
     val autoMultiplier: Boolean,
     /** Root only: Android shows at most 60 frames a second of the game while LSFG runs. */
-    val limitGameTo60: Boolean,
+    /** Most frames per second the game itself may draw, 0 = no limit. Root only. */
+    val gameFpsLimit: Int,
     val flowScale: Float,
     val performanceMode: Boolean,
     val hdrMode: Boolean,
@@ -54,14 +55,8 @@ data class LsfgConfig(
     val gpuUpscaleFactor: Float,
     val gpuSharpness: Float,
     val gpuStrength: Float,
-    val pacingPreset: PacingPreset,
-    val vsyncAlignmentEnabled: Boolean,
-    val vsyncRefreshOverride: VsyncRefreshOverride,
+    /** Most frames per second on the screen, 0 = no limit. See [com.lsfg.android.session.FpsLimit]. */
     val targetFpsCap: Int,
-    val emaAlpha: Float,
-    val outlierRatio: Float,
-    val vsyncSlackMs: Float,
-    val queueDepth: Int,
     val autoEnabledApps: Set<String>,
     val trustedOverlay: Boolean,
 )
@@ -156,31 +151,6 @@ enum class GpuPostProcessingStage(val prefValue: String, val nativeValue: Int) {
     }
 }
 
-enum class PacingPreset(val prefValue: String) {
-    SMOOTH("smooth"),
-    BALANCED("balanced"),
-    LOW_LATENCY("low_latency"),
-    CUSTOM("custom");
-
-    companion object {
-        fun fromPref(value: String?): PacingPreset =
-            values().firstOrNull { it.prefValue == value } ?: BALANCED
-    }
-}
-
-enum class VsyncRefreshOverride(val prefValue: String, val hz: Int) {
-    AUTO("auto", 0),
-    HZ_60("60", 60),
-    HZ_90("90", 90),
-    HZ_120("120", 120),
-    HZ_144("144", 144);
-
-    companion object {
-        fun fromPref(value: String?): VsyncRefreshOverride =
-            values().firstOrNull { it.prefValue == value } ?: AUTO
-    }
-}
-
 enum class GpuPostProcessingMethod(val prefValue: String, val nativeValue: Int) {
     FSR1_EASU_RCAS("fsr1_easu_rcas", 0),
     AMD_CAS("amd_cas", 1),
@@ -205,24 +175,6 @@ enum class GpuPostProcessingMethod(val prefValue: String, val nativeValue: Int) 
     }
 }
 
-object PacingDefaults {
-    const val EMA_ALPHA: Float = 0.125f
-    const val OUTLIER_RATIO: Float = 4.0f
-    const val VSYNC_SLACK_MS: Float = 2.0f
-    const val QUEUE_DEPTH: Int = 4
-    const val TARGET_FPS_CAP: Int = 0
-    const val VSYNC_ALIGNMENT: Boolean = true
-
-    data class Params(val emaAlpha: Float, val outlierRatio: Float, val vsyncSlackMs: Float, val queueDepth: Int)
-
-    fun forPreset(preset: PacingPreset, custom: Params): Params = when (preset) {
-        PacingPreset.SMOOTH -> Params(0.08f, 6.0f, 3.0f, 6)
-        PacingPreset.BALANCED -> Params(EMA_ALPHA, OUTLIER_RATIO, VSYNC_SLACK_MS, QUEUE_DEPTH)
-        PacingPreset.LOW_LATENCY -> Params(0.2f, 3.0f, 1.5f, 2)
-        PacingPreset.CUSTOM -> custom
-    }
-}
-
 class LsfgPreferences(ctx: Context) {
 
     private val prefs: SharedPreferences =
@@ -235,7 +187,10 @@ class LsfgPreferences(ctx: Context) {
         lsfgEnabled = prefs.getBoolean(KEY_LSFG_ENABLED, true),
         multiplier = prefs.getInt(KEY_MULTIPLIER, 2).coerceIn(2, 8),
         autoMultiplier = prefs.getBoolean(KEY_AUTO_MULTIPLIER, true),
-        limitGameTo60 = prefs.getBoolean(KEY_LIMIT_GAME_60, false),
+        gameFpsLimit = prefs.getInt(
+            KEY_GAME_FPS_LIMIT,
+            if (prefs.getBoolean(KEY_LIMIT_GAME_60, false)) 60 else 0,
+        ).coerceIn(0, 240),
         flowScale = prefs.getFloat(KEY_FLOW_SCALE, 1.0f).coerceIn(0.25f, 1.0f),
         performanceMode = prefs.getBoolean(KEY_PERF, true),
         hdrMode = prefs.getBoolean(KEY_HDR, false),
@@ -268,14 +223,7 @@ class LsfgPreferences(ctx: Context) {
         gpuUpscaleFactor = prefs.getFloat(KEY_GPU_UPSCALE, 1.0f).coerceIn(1.0f, 2.0f),
         gpuSharpness = prefs.getFloat(KEY_GPU_SHARPNESS, 0.5f).coerceIn(0f, 1f),
         gpuStrength = prefs.getFloat(KEY_GPU_STRENGTH, 0.5f).coerceIn(0f, 1f),
-        pacingPreset = PacingPreset.fromPref(prefs.getString(KEY_PACING_PRESET, null)),
-        vsyncAlignmentEnabled = prefs.getBoolean(KEY_VSYNC_ALIGN, PacingDefaults.VSYNC_ALIGNMENT),
-        vsyncRefreshOverride = VsyncRefreshOverride.fromPref(prefs.getString(KEY_VSYNC_OVERRIDE, null)),
-        targetFpsCap = prefs.getInt(KEY_TARGET_FPS_CAP, PacingDefaults.TARGET_FPS_CAP).coerceIn(0, 240),
-        emaAlpha = prefs.getFloat(KEY_EMA_ALPHA, PacingDefaults.EMA_ALPHA).coerceIn(0.05f, 0.5f),
-        outlierRatio = prefs.getFloat(KEY_OUTLIER_RATIO, PacingDefaults.OUTLIER_RATIO).coerceIn(2.0f, 8.0f),
-        vsyncSlackMs = prefs.getFloat(KEY_VSYNC_SLACK_MS, PacingDefaults.VSYNC_SLACK_MS).coerceIn(1.0f, 5.0f),
-        queueDepth = prefs.getInt(KEY_QUEUE_DEPTH, PacingDefaults.QUEUE_DEPTH).coerceIn(2, 6),
+        targetFpsCap = prefs.getInt(KEY_FPS_LIMIT, 0).coerceIn(0, 240),
         autoEnabledApps = decodeAutoEnabledApps(prefs.getString(KEY_AUTO_ENABLED_APPS, null)),
         trustedOverlay = prefs.getBoolean(KEY_TRUSTED_OVERLAY, false),
     )
@@ -303,7 +251,7 @@ class LsfgPreferences(ctx: Context) {
     fun setAutoMultiplier(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_MULTIPLIER, value).apply()
     fun isTileAdded(): Boolean = prefs.getBoolean(KEY_TILE_ADDED, false)
     fun setTileAdded(value: Boolean) = prefs.edit().putBoolean(KEY_TILE_ADDED, value).apply()
-    fun setLimitGameTo60(value: Boolean) = prefs.edit().putBoolean(KEY_LIMIT_GAME_60, value).apply()
+    fun setGameFpsLimit(value: Int) = prefs.edit().putInt(KEY_GAME_FPS_LIMIT, value.coerceIn(0, 240)).apply()
     fun setMultiplier(value: Int) = prefs.edit().putInt(KEY_MULTIPLIER, value).apply()
     fun setFlowScale(value: Float) = prefs.edit().putFloat(KEY_FLOW_SCALE, value).apply()
     fun setPerformance(value: Boolean) = prefs.edit().putBoolean(KEY_PERF, value).apply()
@@ -361,18 +309,7 @@ class LsfgPreferences(ctx: Context) {
         .putFloat(KEY_GPU_STRENGTH, value.coerceIn(0f, 1f))
         .apply()
 
-    fun setPacingPreset(value: PacingPreset) = prefs.edit()
-        .putString(KEY_PACING_PRESET, value.prefValue)
-        .apply()
-    fun setVsyncAlignmentEnabled(value: Boolean) = prefs.edit().putBoolean(KEY_VSYNC_ALIGN, value).apply()
-    fun setVsyncRefreshOverride(value: VsyncRefreshOverride) = prefs.edit()
-        .putString(KEY_VSYNC_OVERRIDE, value.prefValue)
-        .apply()
-    fun setTargetFpsCap(value: Int) = prefs.edit().putInt(KEY_TARGET_FPS_CAP, value.coerceIn(0, 240)).apply()
-    fun setEmaAlpha(value: Float) = prefs.edit().putFloat(KEY_EMA_ALPHA, value.coerceIn(0.05f, 0.5f)).apply()
-    fun setOutlierRatio(value: Float) = prefs.edit().putFloat(KEY_OUTLIER_RATIO, value.coerceIn(2.0f, 8.0f)).apply()
-    fun setVsyncSlackMs(value: Float) = prefs.edit().putFloat(KEY_VSYNC_SLACK_MS, value.coerceIn(1.0f, 5.0f)).apply()
-    fun setQueueDepth(value: Int) = prefs.edit().putInt(KEY_QUEUE_DEPTH, value.coerceIn(2, 6)).apply()
+    fun setTargetFpsCap(value: Int) = prefs.edit().putInt(KEY_FPS_LIMIT, value.coerceIn(0, 240)).apply()
 
     fun setTrustedOverlay(value: Boolean) = prefs.edit().putBoolean(KEY_TRUSTED_OVERLAY, value).apply()
 
@@ -384,7 +321,9 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_LSFG_ENABLED = "lsfg_enabled"
         private const val KEY_MULTIPLIER = "multiplier"
         private const val KEY_AUTO_MULTIPLIER = "auto_multiplier"
+        // Before the choice of rates: on or off, at 60.
         private const val KEY_LIMIT_GAME_60 = "limit_game_60"
+        private const val KEY_GAME_FPS_LIMIT = "game_fps_limit"
         private const val KEY_TILE_ADDED = "qs_tile_added"
         private const val KEY_FLOW_SCALE = "flow_scale"
         private const val KEY_PERF = "performance"
@@ -419,14 +358,8 @@ class LsfgPreferences(ctx: Context) {
         private const val KEY_GPU_UPSCALE = "gpu_upscale_factor"
         private const val KEY_GPU_SHARPNESS = "gpu_sharpness"
         private const val KEY_GPU_STRENGTH = "gpu_strength"
-        private const val KEY_PACING_PRESET = "pacing_preset"
-        private const val KEY_VSYNC_ALIGN = "vsync_alignment"
-        private const val KEY_VSYNC_OVERRIDE = "vsync_refresh_override"
-        private const val KEY_TARGET_FPS_CAP = "target_fps_cap"
-        private const val KEY_EMA_ALPHA = "pacing_ema_alpha"
-        private const val KEY_OUTLIER_RATIO = "pacing_outlier_ratio"
-        private const val KEY_VSYNC_SLACK_MS = "pacing_vsync_slack_ms"
-        private const val KEY_QUEUE_DEPTH = "pacing_queue_depth"
+        // Not "target_fps_cap": that held the old cap, which did something else.
+        private const val KEY_FPS_LIMIT = "fps_limit"
         private const val KEY_AUTO_ENABLED_APPS = "auto_enabled_apps"
         private const val KEY_TRUSTED_OVERLAY = "trusted_overlay"
 

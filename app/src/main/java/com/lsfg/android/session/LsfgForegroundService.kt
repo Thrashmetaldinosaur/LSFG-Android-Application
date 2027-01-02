@@ -24,7 +24,6 @@ import com.lsfg.android.benchmark.BenchmarkController
 import com.lsfg.android.benchmark.BenchmarkLogWriter
 import com.lsfg.android.prefs.CaptureSource
 import com.lsfg.android.prefs.LsfgPreferences
-import com.lsfg.android.prefs.PacingDefaults
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -392,10 +391,6 @@ class LsfgForegroundService : Service() {
                 ov.updateStatus("LSFG: starting ${w}×${h}…")
 
                 val cacheDir = File(filesDir, "spirv").absolutePath
-                val pacing = PacingDefaults.forPreset(
-                    cfg.pacingPreset,
-                    PacingDefaults.Params(cfg.emaAlpha, cfg.outlierRatio, cfg.vsyncSlackMs, cfg.queueDepth),
-                )
                 val rc = runCatching {
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
@@ -426,11 +421,7 @@ class LsfgForegroundService : Service() {
                         gpuUpscaleFactor = cfg.gpuUpscaleFactor,
                         gpuSharpness = cfg.gpuSharpness,
                         gpuStrength = cfg.gpuStrength,
-                        targetFpsCap = cfg.targetFpsCap,
-                        emaAlpha = pacing.emaAlpha,
-                        outlierRatio = pacing.outlierRatio,
-                        vsyncSlackMs = pacing.vsyncSlackMs,
-                        queueDepth = pacing.queueDepth,
+                        targetFpsCap = FpsLimit.onScreen(this, cfg.targetFpsCap),
                     )
                 }.getOrElse { e ->
                     LsfgLog.w(TAG, "initContext threw", e)
@@ -706,10 +697,6 @@ class LsfgForegroundService : Service() {
                     runCatching { NativeBridge.destroyContext() }
                     lsfgContextActive = false
                 }
-                val pacing = PacingDefaults.forPreset(
-                    cfg.pacingPreset,
-                    PacingDefaults.Params(cfg.emaAlpha, cfg.outlierRatio, cfg.vsyncSlackMs, cfg.queueDepth),
-                )
                 val rc = runCatching {
                     NativeBridge.initContext(
                         cacheDir = cacheDir,
@@ -740,11 +727,7 @@ class LsfgForegroundService : Service() {
                         gpuUpscaleFactor = cfg.gpuUpscaleFactor,
                         gpuSharpness = cfg.gpuSharpness,
                         gpuStrength = cfg.gpuStrength,
-                        targetFpsCap = cfg.targetFpsCap,
-                        emaAlpha = pacing.emaAlpha,
-                        outlierRatio = pacing.outlierRatio,
-                        vsyncSlackMs = pacing.vsyncSlackMs,
-                        queueDepth = pacing.queueDepth,
+                        targetFpsCap = FpsLimit.onScreen(this, cfg.targetFpsCap),
                     )
                 }.getOrElse { -1 }
                 if (rc == 0 || rc > 0) {
@@ -947,7 +930,7 @@ class LsfgForegroundService : Service() {
         cfg: com.lsfg.android.prefs.LsfgConfig,
     ) {
         if (engine == null || targetPackage == null) return
-        engine.startMetricsOnly(targetPackage, width, height, maxCaptureFps(cfg))
+        engine.startMetricsOnly(targetPackage, width, height, maxCaptureFps())
     }
 
     private fun startShizukuVideo(
@@ -958,7 +941,7 @@ class LsfgForegroundService : Service() {
         cfg: com.lsfg.android.prefs.LsfgConfig,
     ) {
         if (engine == null || targetPackage == null) return
-        engine.startCapture(targetPackage, width, height, maxCaptureFps(cfg))
+        engine.startCapture(targetPackage, width, height, maxCaptureFps())
     }
 
     private fun startRootVideo(
@@ -969,7 +952,7 @@ class LsfgForegroundService : Service() {
         cfg: com.lsfg.android.prefs.LsfgConfig,
     ) {
         if (engine == null || targetPackage == null) return
-        engine.startCapture(targetPackage, width, height, maxCaptureFps(cfg))
+        engine.startCapture(targetPackage, width, height, maxCaptureFps())
     }
 
     /**
@@ -989,22 +972,9 @@ class LsfgForegroundService : Service() {
         return scaled(width) to scaled(height)
     }
 
-    private fun maxCaptureFps(cfg: com.lsfg.android.prefs.LsfgConfig): Int {
-        val cap = cfg.targetFpsCap.takeIf { it > 0 }
-        val refresh = cfg.vsyncRefreshOverride.hz.takeIf { it > 0 }
-            ?: requestedOverlayRefreshHz()
-        return (cap ?: refresh ?: 60).coerceIn(15, 120)
-    }
-
-    private fun requestedOverlayRefreshHz(): Int? {
-        val surfaceW = lastSurfaceW
-        if (surfaceW == 0) return null
-        return runCatching {
-            val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.refreshRate.toInt()
-        }.getOrNull()
-    }
+    // Not lower with a frame limit: looking at the game in another rhythm than its own would
+    // make its frames uneven. CaptureCadence already skips the refreshes without a new frame.
+    private fun maxCaptureFps(): Int = FpsLimit.full(this).coerceIn(15, 120)
 
     private data class ShizukuVideoStart(
         val width: Int,

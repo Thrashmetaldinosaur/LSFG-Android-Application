@@ -43,7 +43,7 @@ class RootCaptureEngine(private val ctx: Context) {
     private var lastPostedCount: Long = 0L
     private var graphRealEma: Float = 0f
     private var graphGenEma: Float = 0f
-    private var limitedUid: Int? = null
+    private var limited: Pair<Int, Int>? = null  // uid and rate
     @Volatile private var everConnected: Boolean = false
 
     private val connection = object : ServiceConnection {
@@ -111,7 +111,7 @@ class RootCaptureEngine(private val ctx: Context) {
         runCatching {
             svc.startCapture(targetUid, width, height, maxFps, frameCallback)
             trustOverlay()
-            limitGame(targetUid.takeIf { LsfgPreferences(ctx).load().limitGameTo60 })
+            limitGame(targetUid, LsfgPreferences(ctx).load().gameFpsLimit)
             LsfgLog.i(TAG, "Root ${if (metricsOnly) "metrics" else "capture"} started pkg=$targetPackage uid=$targetUid ${width}x${height}")
         }.onFailure {
             LsfgLog.w(TAG, "Root startCapture failed", it)
@@ -121,7 +121,7 @@ class RootCaptureEngine(private val ctx: Context) {
 
     fun stop() {
         pendingStart = null
-        limitGame(null)
+        limitGame(null, 0)
         stopFpsCounter()
         stopFrameGraph()
         runCatching { service?.stopCapture() }
@@ -130,13 +130,14 @@ class RootCaptureEngine(private val ctx: Context) {
         everConnected = false
     }
 
-    /** Limits the app with this uid to 60 fps and frees the one limited before. */
+    /** Limits the app with this uid to [fps] (0 = no limit) and frees the one limited before. */
     @Synchronized
-    private fun limitGame(uid: Int?) {
-        if (uid == limitedUid) return
-        limitedUid?.let { RootAccess.limitFrameRate(it, 0) }
-        uid?.let { RootAccess.limitFrameRate(it, 60) }
-        limitedUid = uid
+    private fun limitGame(uid: Int?, fps: Int) {
+        val wanted = uid?.takeIf { fps > 0 }?.let { it to fps }
+        if (wanted == limited) return
+        limited?.let { (old, _) -> if (old != wanted?.first) RootAccess.limitFrameRate(old, 0) }
+        wanted?.let { (new, rate) -> RootAccess.limitFrameRate(new, rate) }
+        limited = wanted
     }
 
     fun pauseCapture() {

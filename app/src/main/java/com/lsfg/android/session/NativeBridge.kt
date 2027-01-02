@@ -86,10 +86,6 @@ object NativeBridge {
         gpuSharpness: Float,
         gpuStrength: Float,
         targetFpsCap: Int,
-        emaAlpha: Float,
-        outlierRatio: Float,
-        vsyncSlackMs: Float,
-        queueDepth: Int,
     ): Int
 
     /** True only when NNAPI reports a dedicated accelerator device, not CPU/GPU fallback. */
@@ -200,20 +196,6 @@ object NativeBridge {
      * posts to land in the same SurfaceFlinger flip. Pass 0 to disable.
      */
     external fun setVsyncPeriodNs(periodNs: Long)
-
-    /**
-     * Hot-apply pacing parameters to the running render loop without tearing
-     * down the Vulkan context. `targetFpsCap` = 0 means no cap. Safe to call
-     * from any thread; all values are stored atomically and picked up on the
-     * next pacing iteration.
-     */
-    external fun setPacingParams(
-        targetFpsCap: Int,
-        emaAlpha: Float,
-        outlierRatio: Float,
-        vsyncSlackMs: Float,
-        queueDepth: Int,
-    )
 
     /** Enables the Shizuku timing side channel for pacing decisions. */
     external fun setShizukuTimingEnabled(enabled: Boolean)

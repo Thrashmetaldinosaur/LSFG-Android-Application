@@ -84,9 +84,7 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         jboolean gpuPostProcessing, jint gpuStage,
         jint gpuMethod, jfloat gpuUpscaleFactor,
         jfloat gpuSharpness, jfloat gpuStrength,
-        jint targetFpsCap, jfloat emaAlpha,
-        jfloat outlierRatio, jfloat vsyncSlackMs,
-        jint queueDepth) {
+        jint targetFpsCap) {
     const std::string cache = jstring_to_std(env, cacheDir);
     if (cache.empty() || width <= 0 || height <= 0) {
         return lsfg_android::kErrDllUnreadable;
@@ -128,10 +126,6 @@ Java_com_lsfg_android_session_NativeBridge_initContext(
         .gpuSharpness = static_cast<float>(gpuSharpness),
         .gpuStrength = static_cast<float>(gpuStrength),
         .targetFpsCap = static_cast<int>(targetFpsCap),
-        .emaAlpha = static_cast<float>(emaAlpha),
-        .outlierRatio = static_cast<float>(outlierRatio),
-        .vsyncSlackMs = static_cast<float>(vsyncSlackMs),
-        .queueDepth = static_cast<int>(queueDepth),
     };
     return lsfg_android::initRenderLoop(cache.c_str(), cfg);
 }
@@ -263,19 +257,6 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_lsfg_android_session_NativeBridge_setVsyncPeriodNs(
         JNIEnv * /*env*/, jobject /*thiz*/, jlong periodNs) {
     lsfg_android::setVsyncPeriodNs(static_cast<int64_t>(periodNs));
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_lsfg_android_session_NativeBridge_setPacingParams(
-        JNIEnv * /*env*/, jobject /*thiz*/,
-        jint targetFpsCap, jfloat emaAlpha, jfloat outlierRatio,
-        jfloat vsyncSlackMs, jint queueDepth) {
-    lsfg_android::setPacingParams(
-        static_cast<int>(targetFpsCap),
-        static_cast<float>(emaAlpha),
-        static_cast<float>(outlierRatio),
-        static_cast<float>(vsyncSlackMs),
-        static_cast<int>(queueDepth));
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -7,6 +7,7 @@
 #include <android/sync.h>
 
 #include <cstdlib>
+#include <chrono>
 #include <deque>
 #include <mutex>
 #include <poll.h>
@@ -54,13 +55,14 @@ void closeFd(int &fd) {
 struct DirectPresenter::Shared {
     struct Shown {
         int64_t contentNs;
+        int64_t submitNs;
         int64_t latchNs;
         int readyFd;
         int presentFd;
     };
     std::mutex mu;
     std::deque<Shown> shown;
-    Shown skipped{0, 0, -1, -1};
+    Shown skipped{0, 0, 0, -1, -1};
     uint64_t released = 0;   // buffers of frames before this one are free ...
     int releaseFd = -1;      // ... once this has signaled
 
@@ -76,6 +78,7 @@ struct DirectPresenter::Callback {
     ASurfaceControl *control;
     uint64_t frame;
     int64_t contentNs;
+    int64_t submitNs;
     int readyFd;
 };
 
@@ -98,20 +101,21 @@ void DirectPresenter::onComplete(void *context, ASurfaceTransactionStats *stats)
         // with that one, or nobody would notice that frames come too late.
         if (c->contentNs > 0) {
             closeFd(skipped.readyFd);
-            skipped = {c->contentNs, 0, c->readyFd, -1};
+            skipped = {c->contentNs, c->submitNs, 0, c->readyFd, -1};
         } else {
             closeFd(c->readyFd);
         }
         return;
     }
-    Shared::Shown shown{c->contentNs, latch, c->readyFd, present};
+    Shared::Shown shown{c->contentNs, c->submitNs, latch, c->readyFd, present};
     if (skipped.contentNs > 0) {
         if (shown.contentNs == 0) {
             std::swap(shown.contentNs, skipped.contentNs);
+            std::swap(shown.submitNs, skipped.submitNs);
             std::swap(shown.readyFd, skipped.readyFd);
         }
         closeFd(skipped.readyFd);
-        skipped = {0, 0, -1, -1};
+        skipped = {0, 0, 0, -1, -1};
     }
     c->shared->shown.push_back(shown);
     if (c->shared->shown.size() > 32) {
@@ -369,8 +373,10 @@ bool DirectPresenter::present(const AhbImage &src, bool onFramegen, int64_t notB
 
     slot->frame = nextFrame_++;
     ASurfaceTransaction *t = ASurfaceTransaction_create();
+    const int64_t submitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
     ASurfaceTransaction_setOnComplete(t, new Callback{
-        shared_, control_, slot->frame, contentNs, ready >= 0 ? ::dup(ready) : -1,
+        shared_, control_, slot->frame, contentNs, submitNs, ready >= 0 ? ::dup(ready) : -1,
     }, onComplete);
     ASurfaceTransaction_setBuffer(t, control_, slot->ahb, ready);  // takes over `ready`
     if (slot->frame == 1) {
@@ -394,7 +400,7 @@ void DirectPresenter::takeTimings(const std::function<void(const Timing &)> &use
     while (!shared_->shown.empty() && signaled(shared_->shown.front().presentFd)) {
         Shared::Shown s = shared_->shown.front();
         shared_->shown.pop_front();
-        const Timing t{s.contentNs, signalTime(s.readyFd), s.latchNs, signalTime(s.presentFd)};
+        const Timing t{s.contentNs, s.submitNs, signalTime(s.readyFd), s.latchNs, signalTime(s.presentFd)};
         closeFd(s.readyFd);
         closeFd(s.presentFd);
             if (t.shownNs > 0) use(t);

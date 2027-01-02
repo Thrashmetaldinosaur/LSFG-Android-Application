@@ -30,6 +30,32 @@ public:
 
     void setPeriod(int64_t periodNs) { if (periodNs > 0) period_ = periodNs; }
     int64_t period() const { return period_; }
+    // At most this many frames per second, 0 = one for every refresh.
+    //
+    // 60 on a 120 Hz display uses every other refresh. 90 has no such even pattern: there,
+    // frames keep the refresh they would have without a limit, and generated ones are left
+    // out so that no 4 refreshes in a row get more than 3.
+    void setLimit(double hz) {
+        const double refreshes = hz > 0 ? std::max(1e9 / static_cast<double>(period_) / hz, 1.0) : 1.0;
+        const double whole = std::round(refreshes);
+        every_ = 1;
+        window_ = most_ = 0;
+        step_ = static_cast<int64_t>(static_cast<double>(period_) * refreshes);
+        if (std::abs(refreshes - whole) < 0.1) {
+            every_ = static_cast<int>(whole);
+            step_ = period_ * every_;
+            return;
+        }
+        for (window_ = 2; window_ < kLongestWindow; ++window_) {
+            const double frames = window_ / refreshes;
+            if (std::abs(frames - std::round(frames)) < 0.1) break;
+        }
+        most_ = std::max(1, static_cast<int>(std::floor(window_ / refreshes + 0.1)));
+    }
+    // Average time between two frames at the limit.
+    int64_t step() const { return step_; }
+    // Longest time between two frames at the limit.
+    int64_t longestGap() const { return ceilDiv(step_ - period_ / 10, period_) * period_; }
     int64_t latency() const { return latency_; }
 
     // A frame was on screen at `actualNs`: gives the phase of the refreshes.
@@ -83,6 +109,13 @@ public:
     // The next frames pay for setting something up: learn from the ones after them.
     void onSetup() { warmup_ = 0; needCount_ = 0; }
 
+    // When to show a real frame that plan() skipped, if no other one followed it.
+    int64_t afterLast() {
+        last_ += longestGap();
+        if (window_ > 0) remember(last_);
+        return last_;
+    }
+
     // Content time of the last capture given to plan().
     int64_t contentTime() const { return content_; }
 
@@ -90,8 +123,8 @@ public:
     // `intervalNs` is the average time between captures, `regular` says that most are
     // that far apart (see CaptureRate). Returns generated + 1
     // refresh times. 0 means "skip this frame": another one already has that
-    // refresh. The real frame is never skipped. Returns an empty vector while the
-    // latency is not known yet.
+    // refresh. The real frame is only skipped when the game is faster than setEvery()
+    // allows. Returns an empty vector while the latency is not known yet.
     std::vector<int64_t> plan(int64_t captureNs, int generated, int64_t intervalNs, bool regular) {
         const int64_t sinceLast = advanceContent(captureNs, intervalNs, regular);
         if (latency_ == 0 || anchor_ == 0) return {};
@@ -100,16 +133,32 @@ public:
         const int64_t real = base + intervalNs * generated / slots;
         std::vector<int64_t> out(static_cast<size_t>(slots), 0);
 
-        out.back() = std::max(roundToRefresh(real), last_ + (last_ ? period_ : 0));
-        int64_t next = out.back();
+        if (every_ > 1) followPhase(real);
+        int64_t next = roundToStep(real);
+        if (last_ != 0 && next < last_ + period_ / 2) {
+            if (every_ > 1) return out;
+            next = last_ + period_;
+        }
+        if (generated == 0 && full(next, 0)) return out;
+        out.back() = next;
         for (int i = generated - 1; i >= 0; --i) {
             const int64_t ideal = real - sinceLast * (generated - i) / slots;
-            const int64_t t = roundToRefresh(std::max(ideal, base));
+            const int64_t t = roundToStep(std::max(ideal, base));
             if (t > next - period_ / 2 || t < last_ + period_ / 2) continue;
             out[static_cast<size_t>(i)] = t;
             next = t;
         }
         last_ = out.back();
+        if (window_ > 0) {
+            for (int i = 0; i < generated; ++i) {
+                int64_t &t = out[static_cast<size_t>(i)];
+                // Leave room for the real frame, too.
+                if (t == 0) continue;
+                if (full(t, 0) || full(last_, t)) t = 0;
+                else remember(t);
+            }
+            remember(last_);
+        }
         return out;
     }
 
@@ -139,6 +188,32 @@ private:
         return previous == 0 ? intervalNs : std::max<int64_t>(content_ - previous, 1);
     }
 
+    // Which of the refreshes get the frames: the ones the game's own frames fall on. Half
+    // way between two of them, every bit of noise would change which one is nearer.
+    void followPhase(int64_t real) {
+        const int64_t later = roundToStep(real) - real;
+        // Earlier than planned is worse than later: the frame may not be ready then.
+        const bool away = later > step() * 2 / 5 || later < -period_ * 6 / 10;
+        awayFromPhase_ = away ? awayFromPhase_ + 1 : 0;
+        if (phase_ != 0 && steady_ > 1 && awayFromPhase_ < 6) return;
+        phase_ = roundToRefresh(real);
+        awayFromPhase_ = 0;
+    }
+
+    // Whether the refreshes up to `t` have all the frames the limit allows. `also` is one
+    // more frame among them, 0 = none.
+    bool full(int64_t t, int64_t also) const {
+        if (window_ == 0) return false;
+        const int64_t start = t - period_ * window_ + period_ / 2;
+        int frames = also > start ? 1 : 0;
+        for (const int64_t r : recent_) if (r > start && r < t) ++frames;
+        return frames >= most_;
+    }
+    void remember(int64_t t) { recent_[recentCount_++ % recent_.size()] = t; }
+
+    static int64_t ceilDiv(int64_t a, int64_t b) { return (a + b - 1) / b; }
+
+    static constexpr int kLongestWindow = 12;
     static constexpr int64_t kMaxLatencyNs = 150'000'000;
     static constexpr size_t kWindow = 60;
     static constexpr int kWarmup = 12;
@@ -149,12 +224,25 @@ private:
         return anchor_ + static_cast<int64_t>(std::llround(
             static_cast<double>(t - anchor_) / static_cast<double>(period_))) * period_;
     }
+    int64_t roundToStep(int64_t t) const {
+        if (every_ == 1) return roundToRefresh(t);
+        return roundToRefresh(phase_ + static_cast<int64_t>(std::llround(
+            static_cast<double>(t - phase_) / static_cast<double>(step()))) * step());
+    }
     int64_t ceilToRefresh(int64_t t) const {
         return anchor_ + static_cast<int64_t>(std::ceil(
             static_cast<double>(t - anchor_) / static_cast<double>(period_))) * period_;
     }
 
     int64_t period_ = 16'666'667;
+    int64_t step_ = 16'666'667;
+    int every_ = 1;    // limit: only every n-th refresh gets a frame ...
+    int window_ = 0;   // ... or only `most_` of this many in a row (0 = no such limit)
+    int most_ = 0;
+    std::array<int64_t, kLongestWindow> recent_{};  // the last frames, for window_
+    size_t recentCount_ = 0;
+    int64_t phase_ = 0;  // one of the refreshes that get a frame, if not all do
+    int awayFromPhase_ = 0;
     int64_t anchor_ = 0;
     int64_t latency_ = 0;
     int64_t spare_ = INT64_MAX;  // least refresh time to spare since the last change
